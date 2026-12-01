@@ -53,3 +53,8 @@ const xss = calcularAvisos([{ concepto: '<b>x</b>', monto: 1, fecha: hoy, avisos
 assert.ok(!armarCorreo(xss, hoy, '').html.includes('<b>x</b>'));
 
 console.log('OK: avisos y correo');
+
+// Subactividades: el correo muestra el avance.
+const conSub = calcularAvisos([], [{ titulo: 'Propuesta', entrega: hoy, estado: 'pendiente', avisar: true, subtareas: JSON.stringify([{ texto: 'a', hecha: true }, { texto: 'b', hecha: false }]) }], hoy);
+assert.match(armarCorreo(conSub, hoy, '').texto, /1\/2 subactividades/);
+console.log('OK: subactividades en el correo');

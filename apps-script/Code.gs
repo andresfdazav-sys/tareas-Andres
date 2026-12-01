@@ -28,13 +28,15 @@ var CONFIG = {
 // =======================================================================
 
 var COLUMNAS = {
-  tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'calEventId', 'actualizado'],
+  tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'calEventId', 'actualizado', 'subtareas', 'seguimientos'],
   pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'calEventId', 'actualizado'],
 };
 var HOJAS = { tarea: 'Tareas', pago: 'Pagos' };
 var CAMPOS_FECHA = ['inicio', 'entrega', 'hechaEl', 'fecha', 'pagadoEl'];
 var CAMPOS_BOOL = ['avisar', 'recurrente', 'pagado'];
 var CAMPOS_NUM = ['monto', 'dia'];
+// Listas guardadas como texto JSON en una celda: subactividades y seguimientos.
+var CAMPOS_JSON = ['subtareas', 'seguimientos'];
 
 // ---------------------------------------------------------------------------
 // Instalación
@@ -203,13 +205,20 @@ function normalizar_(o) {
     var v = o[k];
     if (v === undefined || v === null) v = '';
     if (v instanceof Date) v = Utilities.formatDate(v, CONFIG.ZONA, 'yyyy-MM-dd');
-    if (CAMPOS_BOOL.indexOf(k) >= 0) v = v === true || String(v).toUpperCase() === 'TRUE' || v === 1 || v === '1';
+    if (CAMPOS_JSON.indexOf(k) >= 0) v = leerLista_(v);
+    else if (CAMPOS_BOOL.indexOf(k) >= 0) v = v === true || String(v).toUpperCase() === 'TRUE' || v === 1 || v === '1';
     else if (CAMPOS_NUM.indexOf(k) >= 0) v = v === '' ? '' : Number(String(v).replace(/[^\d.-]/g, '')) || 0;
     else if (CAMPOS_FECHA.indexOf(k) >= 0) v = String(v).slice(0, 10);
     else v = String(v);
     o[k] = v;
   });
   return o;
+}
+
+function leerLista_(v) {
+  if (Array.isArray(v)) return v;
+  if (!v) return [];
+  try { var l = JSON.parse(String(v)); return Array.isArray(l) ? l : []; } catch (e) { return []; }
 }
 
 function leerTodo_(libro, tipo) {
@@ -230,10 +239,17 @@ function leerTodo_(libro, tipo) {
 function escribirTodo_(libro, tipo, lista) {
   var hoja = libro.getSheetByName(HOJAS[tipo]) || prepararHoja_(libro, tipo);
   var cols = COLUMNAS[tipo];
+  // Reescribe los títulos por si la hoja es de una versión anterior (columnas nuevas).
+  hoja.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
   var ultima = hoja.getLastRow();
   if (ultima > 1) hoja.getRange(2, 1, ultima - 1, Math.max(cols.length, hoja.getLastColumn())).clearContent();
   if (!lista.length) return;
-  var filas = lista.map(function (o) { return cols.map(function (c) { return o[c] === undefined ? '' : o[c]; }); });
+  var filas = lista.map(function (o) {
+    return cols.map(function (c) {
+      if (CAMPOS_JSON.indexOf(c) >= 0) { var l = leerLista_(o[c]); return l.length ? JSON.stringify(l) : ''; }
+      return o[c] === undefined ? '' : o[c];
+    });
+  });
   var rango = hoja.getRange(2, 1, filas.length, cols.length);
   rango.setNumberFormat('@');
   var iMonto = cols.indexOf('monto');
@@ -344,7 +360,9 @@ function armarCorreo(av, hoy, urlApp) {
         detalle = 'Pago · ' + fechaLarga_(it.fecha) + (it.recurrente ? ' · mensual' : '') + (a.d < 0 ? ' · hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
       } else {
         linea = it.titulo;
-        detalle = 'Laboral' + (it.tema ? ' · ' + it.tema : '') + ' · entrega ' + fechaLarga_(it.entrega) + (a.d < 0 ? ' · vencida hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
+        var subs = leerLista_(it.subtareas), faltan = subs.filter(function (x) { return !x.hecha; }).length;
+        detalle = 'Laboral' + (it.tema ? ' · ' + it.tema : '') + ' · entrega ' + fechaLarga_(it.entrega) + (a.d < 0 ? ' · vencida hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '') +
+          (subs.length ? ' · ' + (subs.length - faltan) + '/' + subs.length + ' subactividades' : '');
       }
       html += '<div style="border:1px solid #E8EAEE;border-left:5px solid ' + colores[k] + ';border-radius:10px;padding:10px 12px;margin-bottom:8px">' +
         '<div style="font-size:15px;font-weight:bold">' + esc_(linea) + '</div>' +

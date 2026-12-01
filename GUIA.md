@@ -52,7 +52,9 @@ Esto creó las pestañas **Tareas** y **Pagos** en tu Hoja y programó el correo
 3. Llena así:
    - **Descripción:** Mis tareas
    - **Ejecutar como:** **Yo** (tu correo)
-   - **Quién tiene acceso:** **Cualquier usuario** (en inglés: *Anyone*)
+   - **Quién tiene acceso:** **Cualquier usuario** (en inglés: *Anyone*). **No** elijas
+     "Cualquier usuario con una cuenta de Google": con esa opción la app no puede conectarse
+     ("Failed to fetch").
 4. Clic en **Implementar** y, si lo pide, autoriza otra vez.
 5. Copia la **URL de la aplicación web**. Termina en `/exec`, algo como
    `https://script.google.com/macros/s/AKfy…/exec`.
@@ -153,12 +155,26 @@ Calendar para que la app use los cambios (el correo diario los toma de inmediato
 
 ---
 
+## Actualizar el Apps Script cuando la app trae cambios
+
+Algunas mejoras de la app (por ejemplo, subactividades y seguimientos) también necesitan el
+código nuevo en Google. Cuando te lo indique:
+
+1. Abre tu Hoja ▸ **Extensiones ▸ Apps Script**.
+2. Borra todo `Código.gs` y pega otra vez el contenido de [`apps-script/Code.gs`](apps-script/Code.gs).
+   Si habías cambiado algo en `CONFIG`, vuelve a ponerlo. Guarda.
+3. **Implementar ▸ Gestionar implementaciones** ▸ ✏️ ▸ **Versión: Nueva versión** ▸ **Implementar**.
+   Revisa que **Quién tiene acceso** siga en **Cualquier usuario**. La URL y la clave no cambian.
+
+---
+
 ## Si algo falla
 
 | Problema | Solución |
 | --- | --- |
 | "Clave secreta incorrecta" | Copia otra vez la clave (función `verClave`), sin espacios. |
 | "Respuesta inesperada" | La URL debe terminar en `/exec` y el acceso ser "Cualquier usuario". |
+| "Failed to fetch" | Abre la URL `/exec` en una ventana de incógnito. Si pide iniciar sesión, cambia **Quién tiene acceso** a **Cualquier usuario** (no "…con una cuenta de Google") y publica una **Nueva versión**. |
 | La app no muestra cambios nuevos | Cierra y vuelve a abrir la app; se sincroniza al abrir. |
 | No llegan correos | Ejecuta `probarCorreo`. En Apps Script ▸ **Activadores** (⏰) debe existir `enviarRecordatorios`. Revisa Spam. |
 | Quiero empezar de cero | Borra las filas de las pestañas Tareas y Pagos (deja la fila de títulos). |

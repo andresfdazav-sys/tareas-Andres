@@ -13,7 +13,8 @@ por correo 3 días antes, 1 día antes y el mismo día.
 
 - **Hoy:** lo que vence hoy y mañana, resumen de la semana y de los pagos del mes.
 - **Laboral:** tareas con título, tema o cliente, fecha de inicio (automática), fecha de entrega,
-  prioridad y estado. En el PC es un tablero Pendiente / En curso / Hecha donde se arrastran las tarjetas.
+  prioridad y estado, más **subactividades** (lista para marcar con su avance) y **seguimientos**
+  (notas fechadas de avances, llamadas o acuerdos). En el PC es un tablero Pendiente / En curso / Hecha donde se arrastran las tarjetas.
 - **Pagos:** concepto, monto, fecha, si se repite cada mes y botón **Pagado** (crea el del mes siguiente).
 - **Calendario:** todo en un mes, con colores por urgencia.
 

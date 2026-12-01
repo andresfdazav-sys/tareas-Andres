@@ -35,6 +35,7 @@
     izq: '<path d="m15 18-6-6 6-6"/>',
     der: '<path d="m9 18 6-6-6-6"/>',
     check: '<path d="m5 12 5 5L20 7"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
     sync: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
   };
   const icono = (n, tam, extra) => '<svg width="' + (tam || 24) + '" height="' + (tam || 24) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (extra || 2) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONOS[n] + '</svg>';
@@ -100,6 +101,28 @@
     return '<span class="pill u-' + u + (fuerte ? ' fuerte' : '') + '">' + h(txt) + '</span>';
   }
 
+  // ---------- subactividades y seguimientos ----------
+  const listaDe = (v) => (Array.isArray(v) ? v : []);
+  function avanceSub(t) {
+    const l = listaDe(t.subtareas);
+    return { total: l.length, hechas: l.filter((x) => x.hecha).length };
+  }
+  function ultimoSeguimiento(t) {
+    return listaDe(t.seguimientos).slice().sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0] || null;
+  }
+  function chipAvance(t) {
+    const a = avanceSub(t);
+    if (!a.total) return '';
+    return '<span class="chip avance' + (a.hechas === a.total ? ' completo' : '') + '" title="Subactividades hechas">' +
+      icono('check', 12, 3) + a.hechas + '/' + a.total + ' hechas</span>';
+  }
+  function textoSeguimiento(t) {
+    const n = listaDe(t.seguimientos).length;
+    if (!n) return '';
+    const u = ultimoSeguimiento(t);
+    return n + (n === 1 ? ' seguimiento' : ' seguimientos') + ' · último ' + F.corta(u.fecha);
+  }
+
   function tarjetaTarea(t, compacta) {
     const hecha = t.estado === 'hecha';
     const u = F.urgencia(t.entrega, hecha);
@@ -108,14 +131,18 @@
     if (t.tema) chips.push('<span class="chip tema">' + h(t.tema) + '</span>');
     if (!hecha) chips.push('<span class="chip prio-' + h(t.prioridad) + '">' + h(PRIORIDAD[t.prioridad] || '') + '</span>');
     chips.push('<span class="chip">' + h(ESTADO[t.estado] || '') + '</span>');
+    const avance = chipAvance(t);
+    if (avance) chips.push(avance);
+    const seg = textoSeguimiento(t);
     return '<article class="tarjeta u-' + u + (vencida ? ' vencida' : '') + '">' +
       '<span class="barra" aria-hidden="true"></span>' +
       '<div class="cuerpo">' +
         '<div class="fila-titulo"><button type="button" class="titulo" data-accion="editar-tarea" data-id="' + h(t.id) + '">' + h(t.titulo) + '</button>' +
         pill(t.entrega, hecha, 'Hecha') + '</div>' +
-        (compacta ? '<p class="meta">Laboral' + (t.tema ? ' · ' + h(t.tema) : '') + '</p>'
+        (compacta ? '<p class="meta">Laboral' + (t.tema ? ' · ' + h(t.tema) : '') + (avance ? ' · ' + avanceSub(t).hechas + '/' + avanceSub(t).total + ' subactividades' : '') + '</p>'
           : '<div class="chips">' + chips.join('') + '</div>' +
-            '<p class="meta">' + (t.inicio ? 'Inicio ' + F.corta(t.inicio) + ' · ' : '') + 'Entrega ' + F.corta(t.entrega) + '</p>') +
+            '<p class="meta">' + (t.inicio ? 'Inicio ' + F.corta(t.inicio) + ' · ' : '') + 'Entrega ' + F.corta(t.entrega) + '</p>' +
+            (seg ? '<p class="meta seg-meta">' + h(seg) + '</p>' : '')) +
       '</div></article>';
   }
 
@@ -250,7 +277,7 @@
   function filtrarBusqueda(lista) {
     const q = ui.busqueda.trim().toLowerCase();
     let r = lista;
-    if (q) r = r.filter((t) => (t.titulo + ' ' + (t.tema || '') + ' ' + (t.notas || '')).toLowerCase().includes(q));
+    if (q) r = r.filter((t) => (t.titulo + ' ' + (t.tema || '') + ' ' + (t.notas || '') + ' ' + listaDe(t.subtareas).map((x) => x.texto).join(' ') + ' ' + listaDe(t.seguimientos).map((x) => x.texto).join(' ')).toLowerCase().includes(q));
     if (ui.temaFiltro) r = r.filter((t) => (t.tema || '') === ui.temaFiltro);
     return r;
   }
@@ -306,7 +333,9 @@
         : (t.tema ? h(t.tema) + ' · ' : '') + h(PRIORIDAD[t.prioridad] || '') + ' · Entrega ' + F.corta(t.entrega);
       return '<article class="tk u-' + u + (!hecha && F.diasHasta(t.entrega) < 0 ? ' vencida' : '') + '" draggable="true" data-id="' + h(t.id) + '">' +
         '<div class="fila-titulo"><button type="button" class="titulo" data-accion="editar-tarea" data-id="' + h(t.id) + '">' + h(t.titulo) + '</button>' + pill(t.entrega, hecha, 'Hecha') + '</div>' +
-        '<p class="meta">' + meta + '</p><div class="tk-barra" aria-hidden="true"></div></article>';
+        '<p class="meta">' + meta + '</p>' +
+        ((chipAvance(t) || textoSeguimiento(t)) ? '<div class="chips">' + chipAvance(t) + (textoSeguimiento(t) ? '<span class="meta">' + h(textoSeguimiento(t)) + '</span>' : '') + '</div>' : '') +
+        '<div class="tk-barra" aria-hidden="true"></div></article>';
     };
     const columnas = cols.map(([k, nombre]) => {
       let l = todas.filter((t) => t.estado === k);
@@ -433,6 +462,11 @@
     if (id && !existente) return vacioNoEncontrado('#/laboral');
     const t = existente || { titulo: '', tema: '', inicio: F.hoyIso(), entrega: F.sumarDias(F.hoyIso(), 3), prioridad: 'media', estado: 'pendiente', avisar: true, notas: '' };
     const recientes = temas().slice(0, 6);
+    borrador = {
+      id: existente ? existente.id : null,
+      subtareas: listaDe(t.subtareas).map((x) => Object.assign({}, x)),
+      seguimientos: listaDe(t.seguimientos).map((x) => Object.assign({}, x)),
+    };
     return '<div class="pagina form">' + cabForm(existente ? 'Editar tarea' : 'Nueva tarea', '#/laboral') +
       '<form id="form-tarea" class="formulario" novalidate>' +
       '<div class="campo-grupo"><label class="lbl" for="t-titulo">Título</label><input id="t-titulo" name="titulo" class="campo" required maxlength="140" value="' + h(t.titulo) + '" placeholder="Ej.: Enviar cotización"></div>' +
@@ -446,12 +480,79 @@
       '<fieldset class="campo-grupo"><legend class="lbl">Prioridad</legend>' + segmentado('prioridad', [['baja', 'Baja'], ['media', 'Media'], ['alta', 'Alta']], t.prioridad, (v) => 'prio-' + v) + '</fieldset>' +
       '<fieldset class="campo-grupo"><legend class="lbl">Estado</legend>' + segmentado('estado', [['pendiente', 'Pendiente'], ['en_curso', 'En curso'], ['hecha', 'Hecha']], t.estado) + '</fieldset>' +
       interruptor('t-aviso', 'avisar', t.avisar !== false, 'Avisarme antes', '3 días, 1 día y el mismo día') +
+      '<section class="bloque-lista" aria-labelledby="sub-titulo"><div class="lista-cab"><h2 id="sub-titulo" class="lbl">Subactividades</h2><span id="sub-progreso" class="meta"></span></div>' +
+      '<div class="barra-progreso fina" aria-hidden="true"><div id="sub-barra"></div></div>' +
+      '<div id="sub-lista" class="sub-lista"></div>' +
+      '<div class="agregar"><label class="oculto" for="sub-nueva">Nueva subactividad</label><input id="sub-nueva" class="campo" maxlength="140" placeholder="Agregar subactividad" enterkeyhint="done">' +
+      '<button type="button" class="btn secundario" data-accion="sub-agregar">Agregar</button></div></section>' +
+      '<section class="bloque-lista" aria-labelledby="sg-titulo"><div class="lista-cab"><h2 id="sg-titulo" class="lbl">Seguimientos</h2><span id="sg-cuenta" class="meta"></span></div>' +
+      '<div class="sg-nuevo"><div class="sg-fila"><label class="oculto" for="sg-fecha">Fecha del seguimiento</label><input id="sg-fecha" type="date" class="campo sg-fecha" value="' + F.hoyIso() + '">' +
+      '<label class="oculto" for="sg-texto">Qué pasó o qué avanzaste</label><textarea id="sg-texto" class="campo area sg-texto" maxlength="1000" placeholder="Ej.: Llamé al cliente, quedó de enviar los datos el jueves"></textarea></div>' +
+      '<button type="button" class="btn secundario" data-accion="sg-agregar">Agregar seguimiento</button></div>' +
+      '<ol id="sg-lista" class="sg-lista"></ol></section>' +
       '<div class="campo-grupo"><label class="lbl" for="t-notas">Notas (opcional)</label><textarea id="t-notas" name="notas" class="campo area" maxlength="1000">' + h(t.notas) + '</textarea></div>' +
       '<p class="error-form" role="alert"></p>' +
       '<div class="pie-form">' + (existente ? '<button type="button" class="btn peligro" data-accion="borrar-tarea" data-id="' + h(existente.id) + '">Eliminar</button>' : '') +
       '<button type="submit" class="btn grande">Guardar tarea</button></div>' +
       '<input type="hidden" name="id" value="' + h(existente ? existente.id : '') + '">' +
       '</form></div>';
+  }
+
+  // Subactividades y seguimientos del formulario abierto. En una tarea que ya existe se
+  // guardan al instante (no hace falta tocar "Guardar tarea").
+  let borrador = null;
+
+  function pintarListas() {
+    if (!borrador) return;
+    const subL = document.getElementById('sub-lista');
+    if (!subL) return;
+    const subs = borrador.subtareas;
+    const hechas = subs.filter((x) => x.hecha).length;
+    subL.innerHTML = subs.length ? subs.map((x) =>
+      '<div class="sub-item"><label class="check"><input type="checkbox" data-sub="' + h(x.id) + '"' + (x.hecha ? ' checked' : '') + '>' +
+      '<span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span><span class="sub-texto' + (x.hecha ? ' hecha' : '') + '">' + h(x.texto) + '</span></label>' +
+      '<button type="button" class="btn-x" data-accion="sub-borrar" data-valor="' + h(x.id) + '" aria-label="Eliminar subactividad: ' + h(x.texto) + '">' + icono('x', 18) + '</button></div>').join('')
+      : '<p class="vacio chico">Divide la tarea en pasos pequeños y márcalos a medida que avanzas.</p>';
+    document.getElementById('sub-progreso').textContent = subs.length ? hechas + ' de ' + subs.length + ' hechas' : '';
+    document.getElementById('sub-barra').style.width = (subs.length ? Math.round((hechas / subs.length) * 100) : 0) + '%';
+
+    const sgs = borrador.seguimientos.slice().sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || String(b.creado || '').localeCompare(String(a.creado || '')));
+    document.getElementById('sg-cuenta').textContent = sgs.length ? sgs.length + (sgs.length === 1 ? ' registro' : ' registros') : '';
+    document.getElementById('sg-lista').innerHTML = sgs.length ? sgs.map((x) =>
+      '<li class="sg-item"><span class="sg-punto" aria-hidden="true"></span><div class="crece"><p class="sg-fecha-txt">' + h(F.larga(x.fecha)) + (x.fecha === F.hoyIso() ? ' · hoy' : '') + '</p>' +
+      '<p class="sg-cuerpo">' + h(x.texto) + '</p></div>' +
+      '<button type="button" class="btn-x" data-accion="sg-borrar" data-valor="' + h(x.id) + '" aria-label="Eliminar seguimiento del ' + h(F.corta(x.fecha)) + '">' + icono('x', 18) + '</button></li>').join('')
+      : '<li class="vacio chico">Anota avances, llamadas o acuerdos con su fecha para no perder el hilo.</li>';
+  }
+
+  function guardarListas(msg) {
+    pintarListas();
+    if (!borrador || !borrador.id) return;
+    const t = tareas().find((x) => x.id === borrador.id);
+    if (!t) return;
+    S.upsert('tarea', Object.assign({}, t, { subtareas: borrador.subtareas, seguimientos: borrador.seguimientos }));
+    if (msg) toast(msg);
+  }
+
+  function agregarSubtarea() {
+    const i = document.getElementById('sub-nueva');
+    const texto = i.value.trim();
+    if (!texto) { i.focus(); return; }
+    borrador.subtareas.push({ id: S.nuevoId(), texto, hecha: false });
+    i.value = '';
+    guardarListas();
+    i.focus();
+  }
+
+  function agregarSeguimiento() {
+    const tx = document.getElementById('sg-texto');
+    const fe = document.getElementById('sg-fecha');
+    const texto = tx.value.trim();
+    if (!texto) { tx.focus(); return; }
+    borrador.seguimientos.push({ id: S.nuevoId(), fecha: fe.value || F.hoyIso(), texto, creado: new Date().toISOString() });
+    tx.value = '';
+    fe.value = F.hoyIso();
+    guardarListas(borrador.id ? 'Seguimiento guardado' : '');
   }
 
   function vistaFormPago(id) {
@@ -553,6 +654,7 @@
     }
     actualizarMarco(r);
     activarKanban();
+    if (r.vista === 'form-tarea') pintarListas();
   }
 
   function actualizarMarco(r) {
@@ -594,6 +696,10 @@
       case 'usar-tema': { const i = document.getElementById('t-tema'); i.value = valor; el.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('activo', c === el)); break; }
       case 'borrar-tarea': if (confirmarBorrado(el)) { S.eliminar('tarea', id); location.hash = '#/laboral'; toast('Tarea eliminada'); } break;
       case 'borrar-pago': if (confirmarBorrado(el)) { S.eliminar('pago', id); location.hash = '#/pagos'; toast('Pago eliminado'); } break;
+      case 'sub-agregar': agregarSubtarea(); break;
+      case 'sub-borrar': borrador.subtareas = borrador.subtareas.filter((x) => x.id !== valor); guardarListas(); break;
+      case 'sg-agregar': agregarSeguimiento(); break;
+      case 'sg-borrar': if (confirmarBorrado(el, '')) { borrador.seguimientos = borrador.seguimientos.filter((x) => x.id !== valor); guardarListas(); } break;
       case 'sync-ahora': S.sincronizar(); break;
       case 'exportar': exportar(); break;
       case 'instalar': if (eventoInstalar) { eventoInstalar.prompt(); eventoInstalar = null; } break;
@@ -604,9 +710,11 @@
   // Borrado en dos toques (sin ventanas emergentes del navegador).
   function confirmarBorrado(el) {
     if (el.dataset.confirmar === '1') return true;
+    const antes = el.innerHTML;
     el.dataset.confirmar = '1';
-    el.textContent = '¿Seguro? Toca otra vez';
-    setTimeout(() => { if (el.isConnected) { el.dataset.confirmar = ''; el.textContent = 'Eliminar'; } }, 4000);
+    el.classList.add('confirmando');
+    el.textContent = el.classList.contains('btn-x') ? '¿Borrar?' : '¿Seguro? Toca otra vez';
+    setTimeout(() => { if (el.isConnected) { el.dataset.confirmar = ''; el.classList.remove('confirmando'); el.innerHTML = antes; } }, 4000);
     return false;
   }
 
@@ -631,6 +739,17 @@
     if (t.id === 't-entrega') document.getElementById('t-entrega-ayuda').textContent = textoEnDias(t.value);
     if (t.id === 'p-fecha' && t.value) document.getElementById('p-rec-ayuda').textContent = 'El día ' + F.aFecha(t.value).getDate() + ' de cada mes';
     if (t.id === 'importar' && t.files && t.files[0]) importar(t.files[0]);
+    if (t.dataset && t.dataset.sub && borrador) {
+      const x = borrador.subtareas.find((s) => s.id === t.dataset.sub);
+      if (x) { x.hecha = t.checked; guardarListas(); }
+    }
+  });
+
+  // Enter en "Agregar subactividad" agrega en vez de enviar el formulario.
+  $vista.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.target.id === 'sub-nueva') { e.preventDefault(); agregarSubtarea(); }
+    if (e.target.id === 'sg-texto' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); agregarSeguimiento(); }
   });
 
   $vista.addEventListener('submit', async (e) => {
@@ -652,7 +771,14 @@
         id: id || S.nuevoId(), titulo, tema: String(fd.get('tema') || '').trim(),
         inicio: fd.get('inicio') || F.hoyIso(), entrega, prioridad: fd.get('prioridad') || 'media', estado,
         avisar: !!fd.get('avisar'), notas: String(fd.get('notas') || '').trim(),
+        subtareas: borrador ? borrador.subtareas : listaDe(previa && previa.subtareas),
+        seguimientos: borrador ? borrador.seguimientos : listaDe(previa && previa.seguimientos),
       });
+      // Si quedó texto escrito sin tocar "Agregar", no lo perdemos.
+      const pendienteSub = document.getElementById('sub-nueva').value.trim();
+      if (pendienteSub) t.subtareas = t.subtareas.concat([{ id: S.nuevoId(), texto: pendienteSub, hecha: false }]);
+      const pendienteSg = document.getElementById('sg-texto').value.trim();
+      if (pendienteSg) t.seguimientos = t.seguimientos.concat([{ id: S.nuevoId(), fecha: document.getElementById('sg-fecha').value || F.hoyIso(), texto: pendienteSg, creado: new Date().toISOString() }]);
       if (estado === 'hecha' && !(previa && previa.estado === 'hecha')) t.hechaEl = F.hoyIso();
       if (estado !== 'hecha') t.hechaEl = '';
       S.upsert('tarea', t);
