@@ -1,0 +1,764 @@
+// Interfaz de "Mis tareas": rutas, vistas y acciones.
+(function () {
+  'use strict';
+
+  const S = window.Store;
+  const st = S.estado;
+  const $vista = document.getElementById('vista');
+  const escritorio = window.matchMedia('(min-width: 900px)');
+
+  const ui = {
+    laboralFiltro: 'pendiente',
+    busqueda: '',
+    buscando: false,
+    temaFiltro: '',
+    verAvisos: false,
+    pagosMes: null,
+    calMes: null,
+    calDia: null,
+  };
+
+  // ---------- utilidades ----------
+  const h = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const ICONOS = {
+    hoy: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+    laboral: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    pagos: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+    calendario: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
+    ajustes: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    campana: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    buscar: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    mas: '<path d="M12 5v14M5 12h14"/>',
+    izq: '<path d="m15 18-6-6 6-6"/>',
+    der: '<path d="m9 18 6-6-6-6"/>',
+    check: '<path d="m5 12 5 5L20 7"/>',
+    sync: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
+  };
+  const icono = (n, tam, extra) => '<svg width="' + (tam || 24) + '" height="' + (tam || 24) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (extra || 2) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONOS[n] + '</svg>';
+
+  const PRIORIDAD = { alta: 'Prioridad alta', media: 'Prioridad media', baja: 'Prioridad baja' };
+  const ESTADO = { pendiente: 'Pendiente', en_curso: 'En curso', hecha: 'Hecha' };
+  const ORDEN_PRIO = { alta: 0, media: 1, baja: 2 };
+
+  const tareas = () => st.datos.tareas;
+  const pagos = () => st.datos.pagos;
+  const tareasAbiertas = () => tareas().filter((t) => t.estado !== 'hecha');
+  const pagosPendientes = () => pagos().filter((p) => !p.pagado);
+  const porFecha = (campo) => (a, b) => String(a[campo] || '9999').localeCompare(String(b[campo] || '9999'));
+
+  function toast(msg, accion) {
+    const el = document.getElementById('toast');
+    el.innerHTML = '<span>' + h(msg) + '</span>' + (accion ? '<button type="button">' + h(accion.texto) + '</button>' : '');
+    el.classList.add('visible');
+    if (accion) el.querySelector('button').onclick = () => { accion.fn(); el.classList.remove('visible'); };
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => el.classList.remove('visible'), accion ? 6000 : 3000);
+  }
+
+  // ---------- acciones de datos ----------
+  function marcarPagado(id) {
+    const p = pagos().find((x) => x.id === id);
+    if (!p) return;
+    const antes = Object.assign({}, p);
+    const actualizado = Object.assign({}, p, { pagado: true, pagadoEl: F.hoyIso() });
+    S.upsert('pago', actualizado);
+    let siguiente = null;
+    if (p.recurrente) {
+      const serie = p.serie || p.id;
+      const fecha = F.sumarMeses(p.fecha, 1, p.dia || F.aFecha(p.fecha).getDate());
+      const yaExiste = pagos().some((x) => (x.serie || x.id) === serie && x.fecha.slice(0, 7) === fecha.slice(0, 7));
+      if (!yaExiste) {
+        siguiente = {
+          id: serie + '-' + fecha.slice(0, 7), serie, concepto: p.concepto, monto: p.monto, fecha,
+          dia: p.dia || F.aFecha(p.fecha).getDate(), recurrente: true, pagado: false, pagadoEl: '',
+          avisos: p.avisos || '3,1,0',
+        };
+        S.upsert('pago', siguiente);
+      }
+    }
+    toast(siguiente ? p.concepto + ' pagado. Próximo: ' + F.corta(siguiente.fecha) : p.concepto + ' pagado', {
+      texto: 'Deshacer',
+      fn: () => { S.upsert('pago', antes); if (siguiente) S.eliminar('pago', siguiente.id); },
+    });
+  }
+
+  function cambiarEstadoTarea(id, estado) {
+    const t = tareas().find((x) => x.id === id);
+    if (!t || t.estado === estado) return;
+    S.upsert('tarea', Object.assign({}, t, { estado, hechaEl: estado === 'hecha' ? F.hoyIso() : '' }));
+    toast('"' + t.titulo + '" ahora está en ' + ESTADO[estado]);
+  }
+
+  // ---------- piezas reutilizables ----------
+  function pill(fecha, hecho, textoHecho) {
+    const u = F.urgencia(fecha, hecho);
+    const txt = hecho ? textoHecho : F.etiquetaPlazo(fecha);
+    const fuerte = !hecho && F.diasHasta(fecha) < 0;
+    return '<span class="pill u-' + u + (fuerte ? ' fuerte' : '') + '">' + h(txt) + '</span>';
+  }
+
+  function tarjetaTarea(t, compacta) {
+    const hecha = t.estado === 'hecha';
+    const u = F.urgencia(t.entrega, hecha);
+    const vencida = !hecha && F.diasHasta(t.entrega) < 0;
+    const chips = [];
+    if (t.tema) chips.push('<span class="chip tema">' + h(t.tema) + '</span>');
+    if (!hecha) chips.push('<span class="chip prio-' + h(t.prioridad) + '">' + h(PRIORIDAD[t.prioridad] || '') + '</span>');
+    chips.push('<span class="chip">' + h(ESTADO[t.estado] || '') + '</span>');
+    return '<article class="tarjeta u-' + u + (vencida ? ' vencida' : '') + '">' +
+      '<span class="barra" aria-hidden="true"></span>' +
+      '<div class="cuerpo">' +
+        '<div class="fila-titulo"><button type="button" class="titulo" data-accion="editar-tarea" data-id="' + h(t.id) + '">' + h(t.titulo) + '</button>' +
+        pill(t.entrega, hecha, 'Hecha') + '</div>' +
+        (compacta ? '<p class="meta">Laboral' + (t.tema ? ' · ' + h(t.tema) : '') + '</p>'
+          : '<div class="chips">' + chips.join('') + '</div>' +
+            '<p class="meta">' + (t.inicio ? 'Inicio ' + F.corta(t.inicio) + ' · ' : '') + 'Entrega ' + F.corta(t.entrega) + '</p>') +
+      '</div></article>';
+  }
+
+  function botonPagado(p) {
+    return '<button type="button" class="btn-pagado" data-accion="pagado" data-id="' + h(p.id) + '">Pagado</button>';
+  }
+
+  function tarjetaPago(p, compacta) {
+    const u = F.urgencia(p.fecha, p.pagado);
+    const d = F.diasHasta(p.fecha);
+    let cuando = F.corta(p.fecha);
+    if (d === 0) cuando = 'Hoy · ' + cuando;
+    else if (d === 1) cuando = 'Mañana · ' + cuando;
+    else if (d < 0) cuando = 'Vencido · ' + cuando;
+    if (p.recurrente) cuando += ' · Mensual';
+    return '<article class="tarjeta u-' + u + '">' +
+      '<span class="barra" aria-hidden="true"></span>' +
+      '<div class="cuerpo fila">' +
+        '<div class="crece">' +
+          '<button type="button" class="titulo" data-accion="editar-pago" data-id="' + h(p.id) + '">' + h(p.concepto) + '</button>' +
+          (compacta ? '<p class="meta">Pago · ' + F.dinero(p.monto) + '</p>'
+            : '<p class="monto">' + F.dinero(p.monto) + '</p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
+        '</div>' + botonPagado(p) +
+      '</div></article>';
+  }
+
+  function filaPagado(p) {
+    return '<article class="tarjeta pagado"><span class="ok-circulo">' + icono('check', 16, 2.6) + '</span>' +
+      '<div class="crece"><button type="button" class="titulo apagado" data-accion="editar-pago" data-id="' + h(p.id) + '">' + h(p.concepto) + '</button>' +
+      '<p class="meta">Pagado el ' + (p.pagadoEl ? F.corta(p.pagadoEl) : F.corta(p.fecha)) + '</p></div>' +
+      '<p class="monto-apagado">' + F.dinero(p.monto) + '</p></article>';
+  }
+
+  function vacio(texto) { return '<p class="vacio">' + h(texto) + '</p>'; }
+  function seccion(titulo, contenido) { return '<p class="seccion">' + h(titulo) + '</p>' + contenido; }
+
+  function fab(href, etiqueta) {
+    return '<a class="fab" href="' + href + '" aria-label="' + h(etiqueta) + '">' + icono('mas', 26, 2.4) + '</a>';
+  }
+
+  function avisosPendientes() {
+    const lista = [];
+    pagosPendientes().forEach((p) => { const d = F.diasHasta(p.fecha); if (d <= 3) lista.push({ tipo: 'pago', d, item: p }); });
+    tareasAbiertas().forEach((t) => { const d = F.diasHasta(t.entrega); if (t.avisar !== false && d <= 3) lista.push({ tipo: 'tarea', d, item: t }); });
+    return lista.sort((a, b) => a.d - b.d);
+  }
+
+  function resumenMes(a, m) {
+    const pref = a + '-' + String(m + 1).padStart(2, '0');
+    const delMes = pagos().filter((p) => String(p.fecha).slice(0, 7) === pref);
+    const total = delMes.reduce((s, p) => s + Number(p.monto || 0), 0);
+    const pagados = delMes.filter((p) => p.pagado);
+    const pagado = pagados.reduce((s, p) => s + Number(p.monto || 0), 0);
+    return { delMes, total, pagado, falta: total - pagado, nPagados: pagados.length };
+  }
+
+  // ---------- vista: Hoy ----------
+  function vistaHoy() {
+    const hoy = F.hoyIso();
+    const hoyD = new Date();
+    const nombre = st.cfg.nombre ? ', ' + st.cfg.nombre : '';
+    const venceHoy = tareasAbiertas().filter((t) => F.diasHasta(t.entrega) <= 0).length + pagosPendientes().filter((p) => F.diasHasta(p.fecha) <= 0).length;
+    const semana = tareasAbiertas().filter((t) => { const d = F.diasHasta(t.entrega); return d >= 0 && d <= 7; }).length +
+      pagosPendientes().filter((p) => { const d = F.diasHasta(p.fecha); return d >= 0 && d <= 7; }).length;
+    const mesPref = hoy.slice(0, 7);
+    const hechas = tareas().filter((t) => t.estado === 'hecha' && String(t.hechaEl || t.actualizado || '').slice(0, 7) === mesPref).length;
+    const r = resumenMes(hoyD.getFullYear(), hoyD.getMonth());
+    const pct = r.total ? Math.round((r.pagado / r.total) * 100) : 0;
+    const avisos = avisosPendientes();
+    const mesNombre = F.MESES[hoyD.getMonth()];
+
+    const panelAvisos = ui.verAvisos ? '<section class="panel-avisos" aria-label="Avisos">' +
+      '<h2>Avisos de los próximos 3 días</h2>' +
+      (avisos.length ? avisos.map((a) => '<p><span class="punto u-' + F.urgencia(a.tipo === 'pago' ? a.item.fecha : a.item.entrega) + '"></span>' +
+        h(a.tipo === 'pago' ? a.item.concepto + ' · ' + F.dinero(a.item.monto) : a.item.titulo) + ' — ' +
+        h(F.etiquetaPlazo(a.tipo === 'pago' ? a.item.fecha : a.item.entrega)) + '</p>').join('') : '<p>No tienes avisos pendientes.</p>') +
+      '<p class="nota">También te llegan por correo a las 8:00 a. m. si conectaste la Hoja de Google.</p></section>' : '';
+
+    const kpis = '<div class="kpis">' +
+      '<div class="kpi"><p>Vence hoy</p><strong class="t-urgente">' + venceHoy + '</strong></div>' +
+      '<div class="kpi"><p>Esta semana</p><strong class="t-pronto">' + semana + '</strong></div>' +
+      '<div class="kpi"><p>' + (escritorio.matches ? 'Tareas hechas en ' + mesNombre : 'Hechas') + '</p><strong class="t-ok">' + hechas + '</strong></div>' +
+      (escritorio.matches ? tarjetaResumen(r, pct, mesNombre, true) : '') +
+      '</div>';
+
+    if (escritorio.matches) {
+      const lab = tareasAbiertas().sort(porFecha('entrega')).slice(0, 6);
+      const pag = pagosPendientes().sort(porFecha('fecha')).slice(0, 6);
+      return '<div class="pagina">' +
+        '<header class="cab-escritorio"><div><p class="sub">' + h(F.larga(hoy)) + ' de ' + hoyD.getFullYear() + '</p><h1>Hola' + h(nombre) + '</h1></div>' +
+        '<div class="acciones">' + botonAvisos(avisos.length) +
+        '<a class="btn secundario" href="#/tarea/nueva">+ Nueva tarea</a><a class="btn" href="#/pago/nuevo">+ Nuevo pago</a></div></header>' +
+        panelAvisos + kpis +
+        '<div class="dos-columnas">' +
+          '<section class="caja"><div class="caja-cab"><h2>Laboral · próximas entregas</h2><a href="#/laboral">Ver tablero</a></div>' +
+            '<div class="lista">' + (lab.length ? lab.map((t) => tarjetaTarea(t, false)).join('') : vacio('No hay entregas pendientes.')) + '</div></section>' +
+          '<section class="caja"><div class="caja-cab"><h2>Pagos · próximos</h2><a href="#/pagos">Ver todos</a></div>' +
+            '<div class="lista">' + (pag.length ? pag.map((p) => tarjetaPago(p, false)).join('') : vacio('No hay pagos pendientes.')) + '</div></section>' +
+        '</div></div>';
+    }
+
+    const items = tareasAbiertas().filter((t) => F.diasHasta(t.entrega) <= 1).map((t) => ({ f: t.entrega, html: tarjetaTarea(t, true) }))
+      .concat(pagosPendientes().filter((p) => F.diasHasta(p.fecha) <= 1).map((p) => ({ f: p.fecha, html: tarjetaPago(p, true) })))
+      .sort((a, b) => a.f.localeCompare(b.f));
+
+    return '<div class="pagina movil">' +
+      '<header class="cab"><div><p class="sub">' + h(F.larga(hoy)) + '</p><h1>Hola' + h(nombre) + '</h1></div>' +
+      '<div class="acciones">' + botonAvisos(avisos.length) +
+      '<a class="btn-icono" href="#/ajustes" aria-label="Ajustes">' + icono('ajustes', 20) + '</a></div></header>' +
+      panelAvisos + kpis + tarjetaResumen(r, pct, mesNombre, false) +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Para hoy</h2><a href="#/laboral">Ver todo</a></div>' +
+      '<div class="lista">' + (items.length ? items.map((i) => i.html).join('') : vacio('Nada vence hoy ni mañana. ¡Buen día!')) + '</div></section>' +
+      '</div>';
+  }
+
+  function botonAvisos(n) {
+    return '<button type="button" class="btn-icono" data-accion="avisos" aria-label="Avisos' + (n ? ' (' + n + ')' : '') + '" aria-expanded="' + ui.verAvisos + '">' +
+      icono('campana', 20) + (n ? '<span class="globo"></span>' : '') + '</button>';
+  }
+
+  function tarjetaResumen(r, pct, mesNombre, compacta) {
+    const n = r.delMes.length;
+    return '<section class="resumen' + (compacta ? ' compacta' : '') + '">' +
+      '<div class="resumen-cab"><p>Pagos de ' + h(mesNombre) + '</p>' + (compacta ? '' : '<p>' + r.nPagados + ' de ' + n + ' pagados</p>') + '</div>' +
+      '<p class="resumen-total">' + F.dinero(r.total) + '</p>' +
+      '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Pagado del mes"><div style="width:' + pct + '%"></div></div>' +
+      '<p class="resumen-pie">' + (compacta ? r.nPagados + ' de ' + n + ' pagados · ' : '') + (r.falta > 0 ? 'Faltan ' + F.dinero(r.falta) + ' por pagar' : (n ? 'Todo pagado' : 'Sin pagos este mes')) + '</p>' +
+      '</section>';
+  }
+
+  // ---------- vista: Laboral ----------
+  function filtrarBusqueda(lista) {
+    const q = ui.busqueda.trim().toLowerCase();
+    let r = lista;
+    if (q) r = r.filter((t) => (t.titulo + ' ' + (t.tema || '') + ' ' + (t.notas || '')).toLowerCase().includes(q));
+    if (ui.temaFiltro) r = r.filter((t) => (t.tema || '') === ui.temaFiltro);
+    return r;
+  }
+  function temas() {
+    return Array.from(new Set(tareas().map((t) => t.tema).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+  }
+
+  function vistaLaboral() {
+    if (escritorio.matches) return vistaKanban();
+    const todas = filtrarBusqueda(tareas());
+    const cuenta = (e) => todas.filter((t) => t.estado === e).length;
+    const chips = [['pendiente', 'Pendientes · ' + cuenta('pendiente')], ['en_curso', 'En curso · ' + cuenta('en_curso')], ['hecha', 'Hechas'], ['tema', 'Por tema']]
+      .map(([k, txt]) => '<button type="button" class="filtro' + (ui.laboralFiltro === k ? ' activo' : '') + '" data-accion="filtro" data-valor="' + k + '" aria-pressed="' + (ui.laboralFiltro === k) + '">' + h(txt) + '</button>').join('');
+
+    let cuerpo = '';
+    const ordenar = (a, b) => porFecha('entrega')(a, b) || (ORDEN_PRIO[a.prioridad] - ORDEN_PRIO[b.prioridad]);
+    if (ui.laboralFiltro === 'hecha') {
+      const l = todas.filter((t) => t.estado === 'hecha').sort((a, b) => String(b.hechaEl || b.entrega).localeCompare(String(a.hechaEl || a.entrega)));
+      cuerpo = l.length ? l.map((t) => tarjetaTarea(t)).join('') : vacio('Aún no has terminado tareas.');
+    } else if (ui.laboralFiltro === 'tema') {
+      const abiertas = todas.filter((t) => t.estado !== 'hecha');
+      const grupos = {};
+      abiertas.forEach((t) => { const k = t.tema || 'Sin tema'; (grupos[k] = grupos[k] || []).push(t); });
+      const claves = Object.keys(grupos).sort((a, b) => a.localeCompare(b, 'es'));
+      cuerpo = claves.length ? claves.map((k) => seccion(k + ' · ' + grupos[k].length, grupos[k].sort(ordenar).map((t) => tarjetaTarea(t)).join(''))).join('') : vacio('No hay tareas abiertas.');
+    } else {
+      const l = todas.filter((t) => t.estado === ui.laboralFiltro).sort(ordenar);
+      const g1 = l.filter((t) => F.diasHasta(t.entrega) <= 0);
+      const g2 = l.filter((t) => { const d = F.diasHasta(t.entrega); return d >= 1 && d <= 3; });
+      const g3 = l.filter((t) => F.diasHasta(t.entrega) > 3);
+      cuerpo = (g1.length ? seccion('Vencidas y hoy', g1.map((t) => tarjetaTarea(t)).join('')) : '') +
+        (g2.length ? seccion('Próximos días', g2.map((t) => tarjetaTarea(t)).join('')) : '') +
+        (g3.length ? seccion('Más adelante', g3.map((t) => tarjetaTarea(t)).join('')) : '');
+      if (!l.length) cuerpo = vacio(ui.laboralFiltro === 'pendiente' ? 'No tienes tareas pendientes. Toca + para crear una.' : 'No hay tareas en curso.');
+    }
+
+    return '<div class="pagina movil">' +
+      '<header class="cab columna"><div class="cab-fila"><h1>Laboral</h1>' +
+      '<button type="button" class="btn-icono" data-accion="buscar" aria-label="Buscar" aria-expanded="' + ui.buscando + '">' + icono('buscar', 20) + '</button></div>' +
+      (ui.buscando ? '<label class="oculto" for="buscar">Buscar tarea o cliente</label><input id="buscar" class="campo" type="search" placeholder="Buscar tarea o cliente" value="' + h(ui.busqueda) + '">' : '') +
+      '<div class="filtros">' + chips + '</div></header>' +
+      '<div class="lista">' + cuerpo + '</div>' + fab('#/tarea/nueva', 'Nueva tarea') + '</div>';
+  }
+
+  function vistaKanban() {
+    const todas = filtrarBusqueda(tareas());
+    const cols = [['pendiente', 'Pendiente'], ['en_curso', 'En curso'], ['hecha', 'Hecha']];
+    const opcionesTema = '<option value="">Tema: todos</option>' + temas().map((t) => '<option' + (t === ui.temaFiltro ? ' selected' : '') + ' value="' + h(t) + '">' + h(t) + '</option>').join('');
+    const tarjetaK = (t) => {
+      const hecha = t.estado === 'hecha';
+      const u = F.urgencia(t.entrega, hecha);
+      const meta = hecha ? (t.tema ? h(t.tema) + ' · ' : '') + 'Entregada ' + F.corta(t.hechaEl || t.entrega)
+        : (t.tema ? h(t.tema) + ' · ' : '') + h(PRIORIDAD[t.prioridad] || '') + ' · Entrega ' + F.corta(t.entrega);
+      return '<article class="tk u-' + u + (!hecha && F.diasHasta(t.entrega) < 0 ? ' vencida' : '') + '" draggable="true" data-id="' + h(t.id) + '">' +
+        '<div class="fila-titulo"><button type="button" class="titulo" data-accion="editar-tarea" data-id="' + h(t.id) + '">' + h(t.titulo) + '</button>' + pill(t.entrega, hecha, 'Hecha') + '</div>' +
+        '<p class="meta">' + meta + '</p><div class="tk-barra" aria-hidden="true"></div></article>';
+    };
+    const columnas = cols.map(([k, nombre]) => {
+      let l = todas.filter((t) => t.estado === k);
+      l = k === 'hecha' ? l.sort((a, b) => String(b.hechaEl || '').localeCompare(String(a.hechaEl || ''))) : l.sort(porFecha('entrega'));
+      return '<section class="columna-k" data-estado="' + k + '" aria-label="' + nombre + '"><h2>' + nombre + '<span>' + l.length + '</span></h2>' +
+        '<div class="zona">' + (l.length ? l.map(tarjetaK).join('') : '<p class="vacio">Arrastra aquí</p>') + '</div></section>';
+    }).join('');
+    return '<div class="pagina">' +
+      '<header class="cab-escritorio centro"><h1>Laboral</h1><div class="acciones">' +
+      '<label class="oculto" for="buscar">Buscar tarea o cliente</label><input id="buscar" class="campo buscar" type="search" placeholder="Buscar tarea o cliente" value="' + h(ui.busqueda) + '">' +
+      '<label class="oculto" for="tema-filtro">Filtrar por tema</label><select id="tema-filtro" class="campo select">' + opcionesTema + '</select>' +
+      '<a class="btn" href="#/tarea/nueva">+ Nueva tarea</a></div></header>' +
+      '<p class="ayuda">Arrastra una tarjeta de una columna a otra para cambiar su estado.</p>' +
+      '<div class="kanban">' + columnas + '</div></div>';
+  }
+
+  // ---------- vista: Pagos ----------
+  function vistaPagos() {
+    const hoyD = new Date();
+    if (!ui.pagosMes) ui.pagosMes = { a: hoyD.getFullYear(), m: hoyD.getMonth() };
+    const { a, m } = ui.pagosMes;
+    const r = resumenMes(a, m);
+    const esMesActual = a === hoyD.getFullYear() && m === hoyD.getMonth();
+    const pendientesMes = r.delMes.filter((p) => !p.pagado).sort(porFecha('fecha'));
+    const atrasados = esMesActual ? pagosPendientes().filter((p) => p.fecha < F.iso(new Date(a, m, 1))).sort(porFecha('fecha')) : [];
+    const urgentes = atrasados.concat(pendientesMes.filter((p) => F.diasHasta(p.fecha) <= 0));
+    const proximos = pendientesMes.filter((p) => F.diasHasta(p.fecha) > 0);
+    const pagadosL = r.delMes.filter((p) => p.pagado).sort((x, y) => String(y.pagadoEl || '').localeCompare(String(x.pagadoEl || '')));
+    const porPagar = r.falta + atrasados.reduce((s, p) => s + Number(p.monto || 0), 0);
+
+    return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
+      '<header class="cab columna"><div class="cab-fila"><h1>Pagos</h1>' +
+      '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-pagos" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
+      '<span>' + h(F.nombreMes(m)) + (a !== hoyD.getFullYear() ? ' ' + a : '') + '</span>' +
+      '<button type="button" class="btn-icono plano" data-accion="mes-pagos" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
+      '<div class="totales"><div><p>Total del mes</p><strong>' + F.dinero(r.total) + '</strong></div>' +
+      '<div><p>Por pagar</p><strong class="' + (porPagar > 0 ? 't-urgente' : 't-ok') + '">' + F.dinero(porPagar) + '</strong></div></div>' +
+      (escritorio.matches ? '<a class="btn" href="#/pago/nuevo">+ Nuevo pago</a>' : '') + '</header>' +
+      '<div class="lista">' +
+        (urgentes.length ? seccion('Pendientes', urgentes.map((p) => tarjetaPago(p)).join('')) : '') +
+        (proximos.length ? seccion('Próximos', proximos.map((p) => tarjetaPago(p)).join('')) : '') +
+        (!urgentes.length && !proximos.length ? vacio(r.delMes.length ? 'Todo pagado este mes.' : 'No hay pagos en este mes. Toca + para agregar uno.') : '') +
+        (pagadosL.length ? seccion('Pagados en ' + F.MESES[m] + ' · ' + pagadosL.length, pagadosL.map(filaPagado).join('')) : '') +
+      '</div>' + (escritorio.matches ? '' : fab('#/pago/nuevo', 'Nuevo pago')) + '</div>';
+  }
+
+  // ---------- vista: Calendario ----------
+  function eventosPorDia() {
+    const mapa = {};
+    const add = (f, ev) => { if (f) (mapa[f] = mapa[f] || []).push(ev); };
+    tareas().forEach((t) => add(t.entrega, { tipo: 'tarea', t: t.titulo, u: F.urgencia(t.entrega, t.estado === 'hecha'), id: t.id }));
+    pagos().forEach((p) => add(p.fecha, { tipo: 'pago', t: p.concepto, monto: p.monto, u: F.urgencia(p.fecha, p.pagado), id: p.id }));
+    return mapa;
+  }
+
+  function vistaCalendario() {
+    const hoyD = new Date();
+    const hoy = F.hoyIso();
+    if (!ui.calMes) ui.calMes = { a: hoyD.getFullYear(), m: hoyD.getMonth() };
+    if (!ui.calDia) ui.calDia = hoy;
+    const { a, m } = ui.calMes;
+    const mapa = eventosPorDia();
+    const primero = new Date(a, m, 1);
+    const desplaz = (primero.getDay() + 6) % 7; // lunes primero
+    const inicio = new Date(a, m, 1 - desplaz);
+    const grande = escritorio.matches;
+    const celdas = [];
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + i);
+      const f = F.iso(d);
+      const evs = mapa[f] || [];
+      const fuera = d.getMonth() !== m;
+      const clases = ['dia', fuera ? 'fuera' : '', f === hoy ? 'hoy' : '', f === ui.calDia ? 'sel' : ''].filter(Boolean).join(' ');
+      const contenido = grande
+        ? evs.slice(0, 3).map((e) => '<span class="ev u-' + e.u + '">' + h(e.t) + '</span>').join('') + (evs.length > 3 ? '<span class="mas-ev">+' + (evs.length - 3) + ' más</span>' : '')
+        : '<span class="puntos">' + evs.slice(0, 3).map((e) => '<span class="punto u-' + e.u + '"></span>').join('') + '</span>';
+      const etiqueta = d.getDate() + ' de ' + F.MESES[d.getMonth()] + (evs.length ? ', ' + evs.length + (evs.length === 1 ? ' elemento' : ' elementos') : '');
+      celdas.push('<button type="button" class="' + clases + '" data-accion="dia" data-valor="' + f + '" aria-label="' + h(etiqueta) + '"' + (f === ui.calDia ? ' aria-pressed="true"' : '') + '>' +
+        '<span class="num">' + d.getDate() + '</span>' + contenido + '</button>');
+    }
+    const dows = (grande ? ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] : ['L', 'M', 'M', 'J', 'V', 'S', 'D']).map((x) => '<span class="dow">' + x + '</span>').join('');
+    const leyenda = '<div class="leyenda"><span><i class="punto u-urgente"></i>Urgente</span><span><i class="punto u-pronto"></i>Pronto</span><span><i class="punto u-tiempo"></i>Con tiempo</span><span><i class="punto u-ok"></i>Hecho o pagado</span></div>';
+    const evDia = mapa[ui.calDia] || [];
+    const tituloDia = (ui.calDia === hoy ? 'Hoy, ' : '') + F.larga(ui.calDia).replace(/^./, (c) => (ui.calDia === hoy ? c.toLowerCase() : c));
+    const listaDia = '<section class="bloque"><h2 class="h-dia">' + h(tituloDia) + '</h2><div class="lista">' +
+      (evDia.length ? evDia.map((e) => '<button type="button" class="fila-ev" data-accion="' + (e.tipo === 'tarea' ? 'editar-tarea' : 'editar-pago') + '" data-id="' + h(e.id) + '">' +
+        '<span class="punto u-' + e.u + '"></span><span class="crece">' + h(e.t) + (e.tipo === 'pago' ? ' · ' + F.dinero(e.monto) : '') + '</span><span class="meta">' + (e.tipo === 'tarea' ? 'Laboral' : 'Pago') + '</span></button>').join('')
+        : vacio('Nada programado este día.')) + '</div></section>';
+
+    return '<div class="pagina' + (grande ? '' : ' movil') + '">' +
+      '<header class="cab' + (grande ? '-escritorio centro' : '') + '"><div class="cab-fila"><h1>' + h(F.mesAnio(a, m)) + '</h1>' +
+      '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-cal" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
+      (grande ? '<button type="button" class="btn secundario" data-accion="cal-hoy">Hoy</button>' : '') +
+      '<button type="button" class="btn-icono plano" data-accion="mes-cal" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
+      (grande ? leyenda : '') + '</header>' +
+      '<section class="calendario' + (grande ? ' grande' : '') + '"><div class="dows">' + dows + '</div><div class="rejilla">' + celdas.join('') + '</div></section>' +
+      (grande ? '' : leyenda) + listaDia + '</div>';
+  }
+
+  // ---------- formularios ----------
+  function segmentado(nombre, opciones, valor, claseActiva) {
+    return '<div class="segmentado">' + opciones.map(([v, txt]) =>
+      '<label class="seg' + (v === valor ? ' activo ' + (claseActiva ? claseActiva(v) : '') : '') + '"><input type="radio" name="' + nombre + '" value="' + v + '"' + (v === valor ? ' checked' : '') + '>' + h(txt) + '</label>').join('') + '</div>';
+  }
+  function interruptor(id, nombre, marcado, titulo, ayuda) {
+    return '<label class="interruptor" for="' + id + '"><span class="crece"><span class="int-titulo">' + h(titulo) + '</span>' +
+      '<span class="int-ayuda" id="' + id + '-ayuda">' + h(ayuda) + '</span></span>' +
+      '<input id="' + id + '" name="' + nombre + '" type="checkbox" role="switch"' + (marcado ? ' checked' : '') + '><span class="pista" aria-hidden="true"></span></label>';
+  }
+  function cabForm(titulo, volver) {
+    return '<header class="cab-form"><a href="' + volver + '" class="enlace">Cancelar</a><h1>' + h(titulo) + '</h1><span class="relleno"></span></header>';
+  }
+  function textoEnDias(f) {
+    if (!f) return '';
+    const d = F.diasHasta(f);
+    if (d === 0) return 'Hoy';
+    if (d === 1) return 'Mañana';
+    if (d < 0) return 'Hace ' + -d + (d === -1 ? ' día' : ' días');
+    return 'En ' + d + ' días';
+  }
+
+  function vistaFormTarea(id) {
+    const existente = id ? tareas().find((t) => t.id === id) : null;
+    if (id && !existente) return vacioNoEncontrado('#/laboral');
+    const t = existente || { titulo: '', tema: '', inicio: F.hoyIso(), entrega: F.sumarDias(F.hoyIso(), 3), prioridad: 'media', estado: 'pendiente', avisar: true, notas: '' };
+    const recientes = temas().slice(0, 6);
+    return '<div class="pagina form">' + cabForm(existente ? 'Editar tarea' : 'Nueva tarea', '#/laboral') +
+      '<form id="form-tarea" class="formulario" novalidate>' +
+      '<div class="campo-grupo"><label class="lbl" for="t-titulo">Título</label><input id="t-titulo" name="titulo" class="campo" required maxlength="140" value="' + h(t.titulo) + '" placeholder="Ej.: Enviar cotización"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="t-tema">Tema o cliente</label><input id="t-tema" name="tema" class="campo" list="lista-temas" maxlength="80" value="' + h(t.tema) + '" placeholder="Ej.: Andina S.A.S.">' +
+      '<datalist id="lista-temas">' + temas().map((x) => '<option value="' + h(x) + '">').join('') + '</datalist>' +
+      (recientes.length ? '<div class="chips">' + recientes.map((x) => '<button type="button" class="chip tema' + (x === t.tema ? ' activo' : '') + '" data-accion="usar-tema" data-valor="' + h(x) + '">' + h(x) + '</button>').join('') + '</div>' : '') + '</div>' +
+      '<div class="dos">' +
+        '<div class="campo-grupo"><label class="lbl" for="t-inicio">Fecha de inicio</label><input id="t-inicio" name="inicio" type="date" class="campo' + (existente ? '' : ' auto') + '" value="' + h(t.inicio) + '"' + (existente ? '' : ' readonly') + ' aria-describedby="t-inicio-ayuda"><p class="ayuda-campo" id="t-inicio-ayuda">' + (existente ? '&nbsp;' : 'Automática: hoy') + '</p></div>' +
+        '<div class="campo-grupo"><label class="lbl" for="t-entrega">Fecha de entrega</label><input id="t-entrega" name="entrega" type="date" class="campo destacado" required value="' + h(t.entrega) + '" aria-describedby="t-entrega-ayuda"><p class="ayuda-campo" id="t-entrega-ayuda">' + textoEnDias(t.entrega) + '</p></div>' +
+      '</div>' +
+      '<fieldset class="campo-grupo"><legend class="lbl">Prioridad</legend>' + segmentado('prioridad', [['baja', 'Baja'], ['media', 'Media'], ['alta', 'Alta']], t.prioridad, (v) => 'prio-' + v) + '</fieldset>' +
+      '<fieldset class="campo-grupo"><legend class="lbl">Estado</legend>' + segmentado('estado', [['pendiente', 'Pendiente'], ['en_curso', 'En curso'], ['hecha', 'Hecha']], t.estado) + '</fieldset>' +
+      interruptor('t-aviso', 'avisar', t.avisar !== false, 'Avisarme antes', '3 días, 1 día y el mismo día') +
+      '<div class="campo-grupo"><label class="lbl" for="t-notas">Notas (opcional)</label><textarea id="t-notas" name="notas" class="campo area" maxlength="1000">' + h(t.notas) + '</textarea></div>' +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form">' + (existente ? '<button type="button" class="btn peligro" data-accion="borrar-tarea" data-id="' + h(existente.id) + '">Eliminar</button>' : '') +
+      '<button type="submit" class="btn grande">Guardar tarea</button></div>' +
+      '<input type="hidden" name="id" value="' + h(existente ? existente.id : '') + '">' +
+      '</form></div>';
+  }
+
+  function vistaFormPago(id) {
+    const existente = id ? pagos().find((p) => p.id === id) : null;
+    if (id && !existente) return vacioNoEncontrado('#/pagos');
+    const p = existente || { concepto: '', monto: '', fecha: F.hoyIso(), recurrente: true, pagado: false, avisos: '3,1,0' };
+    const av = String(p.avisos == null ? '3,1,0' : p.avisos).split(',');
+    const dia = F.aFecha(p.fecha).getDate();
+    const montoTxt = p.monto ? Number(p.monto).toLocaleString('es-CO').replace(/,/g, '.') : '';
+    const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
+    return '<div class="pagina form">' + cabForm(existente ? 'Editar pago' : 'Nuevo pago', '#/pagos') +
+      '<form id="form-pago" class="formulario" novalidate>' +
+      '<div class="monto-grande"><label class="lbl suave" for="p-monto">Monto</label>' +
+      '<div class="monto-fila"><span class="moneda">$</span><input id="p-monto" name="monto" inputmode="numeric" autocomplete="off" required value="' + h(montoTxt) + '" placeholder="0"><span class="cop">COP</span></div></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="p-concepto">Concepto</label><input id="p-concepto" name="concepto" class="campo" required maxlength="120" value="' + h(p.concepto) + '" placeholder="Ej.: Arriendo apartamento"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="p-fecha">Fecha de pago</label><input id="p-fecha" name="fecha" type="date" class="campo" required value="' + h(p.fecha) + '"></div>' +
+      interruptor('p-rec', 'recurrente', !!p.recurrente, 'Se repite cada mes', 'El día ' + dia + ' de cada mes') +
+      '<fieldset class="recordarme"><legend>Recordarme</legend>' + chk('3', '3 días antes') + chk('1', '1 día antes') + chk('0', 'El mismo día, 8:00 a. m.') + '</fieldset>' +
+      (existente ? interruptor('p-pagado', 'pagado', !!p.pagado, 'Pagado', p.pagado && p.pagadoEl ? 'Pagado el ' + F.corta(p.pagadoEl) : 'Márcalo cuando lo pagues') : '') +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form">' + (existente ? '<button type="button" class="btn peligro" data-accion="borrar-pago" data-id="' + h(existente.id) + '">Eliminar</button>' : '') +
+      '<button type="submit" class="btn grande">Guardar pago</button></div>' +
+      '<input type="hidden" name="id" value="' + h(existente ? existente.id : '') + '">' +
+      '</form></div>';
+  }
+
+  function vacioNoEncontrado(volver) {
+    return '<div class="pagina form"><p class="vacio">No se encontró este elemento. Puede que lo hayas borrado en otro dispositivo.</p><a class="btn" href="' + volver + '">Volver</a></div>';
+  }
+
+  // ---------- vista: Ajustes ----------
+  let eventoInstalar = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); eventoInstalar = e; if (rutaActual().vista === 'ajustes') render(); });
+
+  function vistaAjustes() {
+    const c = st.cfg;
+    return '<div class="pagina form">' +
+      '<header class="cab-form"><a href="#/hoy" class="enlace">Volver</a><h1>Ajustes</h1><span class="relleno"></span></header>' +
+      '<form id="form-ajustes" class="formulario" novalidate>' +
+      '<div class="campo-grupo"><label class="lbl" for="a-nombre">Tu nombre</label><input id="a-nombre" name="nombre" class="campo" maxlength="40" value="' + h(c.nombre) + '" placeholder="Ej.: Andrés"></div>' +
+      '<h2 class="h-sub">Conexión con la Hoja de Google</h2>' +
+      '<p class="ayuda">Así el teléfono y el PC ven los mismos datos y te llegan los recordatorios por correo. Los pasos están en la guía <a href="https://github.com/andresfdazav-sys/tareas-Andres/blob/main/GUIA.md" target="_blank" rel="noopener">GUIA.md</a>.</p>' +
+      '<div class="campo-grupo"><label class="lbl" for="a-url">URL de la aplicación web (termina en /exec)</label><input id="a-url" name="apiUrl" class="campo" type="url" inputmode="url" autocomplete="off" value="' + h(c.apiUrl) + '" placeholder="https://script.google.com/macros/s/…/exec"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="a-token">Clave secreta</label><input id="a-token" name="token" class="campo" type="password" autocomplete="off" value="' + h(c.token) + '" placeholder="La que te mostró el paso «instalar»"></div>' +
+      '<p class="estado-sync" role="status"></p>' +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form"><button type="button" class="btn secundario" data-accion="sync-ahora">Sincronizar ahora</button><button type="submit" class="btn grande">Guardar y probar</button></div>' +
+      '</form>' +
+      '<section class="bloque"><h2 class="h-sub">Copia de seguridad</h2><div class="pie-form">' +
+      '<button type="button" class="btn secundario" data-accion="exportar">Descargar copia</button>' +
+      '<label class="btn secundario" for="importar">Restaurar copia</label><input id="importar" type="file" accept="application/json,.json" class="oculto"></div></section>' +
+      (eventoInstalar ? '<section class="bloque"><h2 class="h-sub">Instalar</h2><button type="button" class="btn" data-accion="instalar">Instalar Mis tareas</button></section>' : '') +
+      '</div>';
+  }
+
+  function textoEstadoSync() {
+    if (!S.conectado()) return 'Modo local: los datos solo viven en este dispositivo.';
+    const pendientes = st.cola.length ? ' · ' + st.cola.length + (st.cola.length === 1 ? ' cambio' : ' cambios') + ' por enviar' : '';
+    if (st.sincronizando) return 'Sincronizando…' + pendientes;
+    if (st.error) return st.error + pendientes;
+    if (st.ultimoSync) return 'Sincronizado ' + new Date(st.ultimoSync).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) + pendientes;
+    return 'Aún sin sincronizar.' + pendientes;
+  }
+
+  // ---------- rutas ----------
+  function rutaActual() {
+    const partes = (location.hash || '#/hoy').replace(/^#\/?/, '').split('/');
+    const [a, b] = partes;
+    if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
+    if (a === 'pago') return { vista: 'form-pago', id: b === 'nuevo' ? null : decodeURIComponent(b || ''), seccion: 'pagos' };
+    if (['hoy', 'laboral', 'pagos', 'calendario', 'ajustes'].includes(a)) return { vista: a, seccion: a };
+    return { vista: 'hoy', seccion: 'hoy' };
+  }
+
+  let ultimaVista = null;
+  function render() {
+    const r = rutaActual();
+    const enfocado = document.activeElement && document.activeElement.id;
+    const selPos = enfocado && document.activeElement.selectionStart;
+    const esForm = r.vista.startsWith('form') || r.vista === 'ajustes';
+    // No redibujar un formulario abierto cuando llegan datos de la sincronización.
+    if (esForm && ultimaVista === location.hash && $vista.querySelector('form')) { actualizarMarco(r); return; }
+    let html;
+    switch (r.vista) {
+      case 'laboral': html = vistaLaboral(); break;
+      case 'pagos': html = vistaPagos(); break;
+      case 'calendario': html = vistaCalendario(); break;
+      case 'form-tarea': html = vistaFormTarea(r.id); break;
+      case 'form-pago': html = vistaFormPago(r.id); break;
+      case 'ajustes': html = vistaAjustes(); break;
+      default: html = vistaHoy();
+    }
+    $vista.innerHTML = html;
+    if (ultimaVista !== location.hash) { window.scrollTo(0, 0); $vista.scrollTop = 0; }
+    ultimaVista = location.hash;
+    if (enfocado) {
+      const el = document.getElementById(enfocado);
+      if (el && el.tagName === 'INPUT') { el.focus(); try { el.setSelectionRange(selPos, selPos); } catch (e) { /* tipo sin selección */ } }
+    }
+    actualizarMarco(r);
+    activarKanban();
+  }
+
+  function actualizarMarco(r) {
+    document.body.classList.toggle('en-form', r.vista.startsWith('form') || r.vista === 'ajustes');
+    document.querySelectorAll('[data-nav]').forEach((a) => {
+      const on = a.getAttribute('data-nav') === r.seccion;
+      a.classList.toggle('activo', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    const ind = document.getElementById('estado-conexion');
+    if (ind) {
+      ind.textContent = !S.conectado() ? 'Modo local' : st.sincronizando ? 'Sincronizando…' : st.error ? 'Sin sincronizar' : st.cola.length ? 'Cambios por enviar' : 'Sincronizado';
+      ind.className = 'estado-conexion ' + (!S.conectado() || st.sincronizando || st.cola.length ? 'local' : st.error ? 'error' : 'ok');
+    }
+    const es = $vista.querySelector('.estado-sync');
+    if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
+    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago' };
+    document.title = (titulos[r.vista] || 'Hoy') + ' · Mis tareas';
+  }
+
+  // ---------- eventos ----------
+  $vista.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-accion]');
+    if (!el) return;
+    const acc = el.getAttribute('data-accion');
+    const id = el.getAttribute('data-id');
+    const valor = el.getAttribute('data-valor');
+    switch (acc) {
+      case 'editar-tarea': location.hash = '#/tarea/' + encodeURIComponent(id); break;
+      case 'editar-pago': location.hash = '#/pago/' + encodeURIComponent(id); break;
+      case 'pagado': marcarPagado(id); break;
+      case 'avisos': ui.verAvisos = !ui.verAvisos; render(); break;
+      case 'filtro': ui.laboralFiltro = valor; render(); break;
+      case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;
+      case 'mes-pagos': { const d = new Date(ui.pagosMes.a, ui.pagosMes.m + Number(valor), 1); ui.pagosMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
+      case 'mes-cal': { const d = new Date(ui.calMes.a, ui.calMes.m + Number(valor), 1); ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
+      case 'cal-hoy': { const d = new Date(); ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; ui.calDia = F.hoyIso(); render(); break; }
+      case 'dia': { ui.calDia = valor; const d = F.aFecha(valor); if (d.getMonth() !== ui.calMes.m) ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
+      case 'usar-tema': { const i = document.getElementById('t-tema'); i.value = valor; el.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('activo', c === el)); break; }
+      case 'borrar-tarea': if (confirmarBorrado(el)) { S.eliminar('tarea', id); location.hash = '#/laboral'; toast('Tarea eliminada'); } break;
+      case 'borrar-pago': if (confirmarBorrado(el)) { S.eliminar('pago', id); location.hash = '#/pagos'; toast('Pago eliminado'); } break;
+      case 'sync-ahora': S.sincronizar(); break;
+      case 'exportar': exportar(); break;
+      case 'instalar': if (eventoInstalar) { eventoInstalar.prompt(); eventoInstalar = null; } break;
+      default: break;
+    }
+  });
+
+  // Borrado en dos toques (sin ventanas emergentes del navegador).
+  function confirmarBorrado(el) {
+    if (el.dataset.confirmar === '1') return true;
+    el.dataset.confirmar = '1';
+    el.textContent = '¿Seguro? Toca otra vez';
+    setTimeout(() => { if (el.isConnected) { el.dataset.confirmar = ''; el.textContent = 'Eliminar'; } }, 4000);
+    return false;
+  }
+
+  $vista.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.id === 'buscar') { ui.busqueda = t.value; render(); }
+    if (t.id === 'p-monto') {
+      const n = F.leerMonto(t.value);
+      t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
+    }
+  });
+
+  $vista.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.id === 'tema-filtro') { ui.temaFiltro = t.value; render(); }
+    if (t.type === 'radio') {
+      t.closest('.segmentado').querySelectorAll('.seg').forEach((l) => {
+        const on = l.querySelector('input').checked;
+        l.className = 'seg' + (on ? ' activo' + (t.name === 'prioridad' ? ' prio-' + l.querySelector('input').value : '') : '');
+      });
+    }
+    if (t.id === 't-entrega') document.getElementById('t-entrega-ayuda').textContent = textoEnDias(t.value);
+    if (t.id === 'p-fecha' && t.value) document.getElementById('p-rec-ayuda').textContent = 'El día ' + F.aFecha(t.value).getDate() + ' de cada mes';
+    if (t.id === 'importar' && t.files && t.files[0]) importar(t.files[0]);
+  });
+
+  $vista.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const err = f.querySelector('.error-form');
+    const fd = new FormData(f);
+    // Ojo: f.id devolvería el campo oculto name="id"; por eso usamos getAttribute.
+    const formId = f.getAttribute('id');
+    if (formId === 'form-tarea') {
+      const titulo = String(fd.get('titulo') || '').trim();
+      const entrega = fd.get('entrega');
+      if (!titulo) { err.textContent = 'Escribe un título.'; f.titulo.focus(); return; }
+      if (!entrega) { err.textContent = 'Elige la fecha de entrega.'; f.entrega.focus(); return; }
+      const id = fd.get('id');
+      const previa = id ? tareas().find((t) => t.id === id) : null;
+      const estado = fd.get('estado') || 'pendiente';
+      const t = Object.assign({}, previa || {}, {
+        id: id || S.nuevoId(), titulo, tema: String(fd.get('tema') || '').trim(),
+        inicio: fd.get('inicio') || F.hoyIso(), entrega, prioridad: fd.get('prioridad') || 'media', estado,
+        avisar: !!fd.get('avisar'), notas: String(fd.get('notas') || '').trim(),
+      });
+      if (estado === 'hecha' && !(previa && previa.estado === 'hecha')) t.hechaEl = F.hoyIso();
+      if (estado !== 'hecha') t.hechaEl = '';
+      S.upsert('tarea', t);
+      location.hash = '#/laboral';
+      toast(previa ? 'Tarea actualizada' : 'Tarea creada');
+    } else if (formId === 'form-pago') {
+      const monto = F.leerMonto(fd.get('monto'));
+      const concepto = String(fd.get('concepto') || '').trim();
+      const fecha = fd.get('fecha');
+      if (!monto) { err.textContent = 'Escribe el monto.'; f.monto.focus(); return; }
+      if (!concepto) { err.textContent = 'Escribe el concepto.'; f.concepto.focus(); return; }
+      if (!fecha) { err.textContent = 'Elige la fecha de pago.'; f.fecha.focus(); return; }
+      const id = fd.get('id');
+      const previo = id ? pagos().find((p) => p.id === id) : null;
+      const pagado = previo ? !!fd.get('pagado') : false;
+      const p = Object.assign({}, previo || {}, {
+        id: id || S.nuevoId(), concepto, monto, fecha, recurrente: !!fd.get('recurrente'),
+        dia: F.aFecha(fecha).getDate(), avisos: fd.getAll('aviso').join(','), pagado,
+        pagadoEl: pagado ? ((previo && previo.pagadoEl) || F.hoyIso()) : '',
+      });
+      if (!p.serie) p.serie = p.id;
+      if (previo && !previo.pagado && pagado) {
+        // Usa la misma lógica del botón "Pagado" para crear el próximo mes.
+        S.upsert('pago', Object.assign({}, p, { pagado: false, pagadoEl: '' }));
+        marcarPagado(p.id);
+      } else {
+        S.upsert('pago', p);
+        toast(previo ? 'Pago actualizado' : 'Pago creado');
+      }
+      location.hash = '#/pagos';
+    } else if (formId === 'form-ajustes') {
+      const cfg = { nombre: String(fd.get('nombre') || '').trim(), apiUrl: String(fd.get('apiUrl') || '').trim(), token: String(fd.get('token') || '').trim() };
+      if (cfg.apiUrl && !/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec$/.test(cfg.apiUrl)) {
+        err.textContent = 'La URL debe ser la de la aplicación web de Apps Script y terminar en /exec.'; return;
+      }
+      if (cfg.apiUrl && !cfg.token) { err.textContent = 'Falta la clave secreta.'; return; }
+      err.textContent = '';
+      const btn = f.querySelector('[type=submit]');
+      btn.disabled = true; btn.textContent = 'Probando…';
+      try {
+        if (cfg.apiUrl) await S.probarConexion(cfg);
+        S.guardarCfg(cfg);
+        toast(cfg.apiUrl ? 'Conectado con tu Hoja de Google' : 'Guardado (modo local)');
+        ultimaVista = null;
+        if (cfg.apiUrl) await S.sincronizar();
+        render();
+      } catch (ex) {
+        err.textContent = 'No se pudo conectar: ' + ex.message;
+      } finally {
+        btn.disabled = false; btn.textContent = 'Guardar y probar';
+      }
+    }
+  });
+
+  function exportar() {
+    const blob = new Blob([JSON.stringify(st.datos, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'mis-tareas-' + F.hoyIso() + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function importar(archivo) {
+    const lector = new FileReader();
+    lector.onload = () => {
+      try {
+        const d = JSON.parse(lector.result);
+        if (!Array.isArray(d.tareas) || !Array.isArray(d.pagos)) throw new Error('formato');
+        S.reemplazarTodo(d);
+        toast('Copia restaurada: ' + d.tareas.length + ' tareas y ' + d.pagos.length + ' pagos');
+      } catch (e) { toast('Ese archivo no es una copia válida'); }
+    };
+    lector.readAsText(archivo);
+  }
+
+  // Arrastrar y soltar en el tablero (escritorio).
+  function activarKanban() {
+    const tablero = $vista.querySelector('.kanban');
+    if (!tablero) return;
+    let arrastrando = null;
+    tablero.querySelectorAll('.tk').forEach((tk) => {
+      tk.addEventListener('dragstart', (e) => { arrastrando = tk.dataset.id; tk.classList.add('arrastrando'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', arrastrando); });
+      tk.addEventListener('dragend', () => { tk.classList.remove('arrastrando'); tablero.querySelectorAll('.sobre').forEach((c) => c.classList.remove('sobre')); });
+    });
+    tablero.querySelectorAll('.columna-k').forEach((col) => {
+      col.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('sobre'); });
+      col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('sobre'); });
+      col.addEventListener('drop', (e) => {
+        e.preventDefault();
+        col.classList.remove('sobre');
+        const id = e.dataTransfer.getData('text/plain') || arrastrando;
+        if (id) cambiarEstadoTarea(id, col.dataset.estado);
+      });
+    });
+  }
+
+  // ---------- arranque ----------
+  window.addEventListener('hashchange', () => { ui.verAvisos = false; render(); });
+  escritorio.addEventListener('change', render);
+  S.alCambiar(render);
+  // Al volver a la app (p. ej. desde otra pestaña), traer cambios del otro dispositivo.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { S.sincronizar(); render(); } });
+  render();
+  S.sincronizar();
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('./sw.js').catch(() => { /* sin modo sin conexión */ });
+  }
+})();
