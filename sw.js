@@ -1,10 +1,12 @@
 // Service worker: guarda la app para abrirla sin conexión.
 // Cambia VERSION cada vez que publiques cambios para que los teléfonos se actualicen.
-const VERSION = 'mis-tareas-v3';
+const VERSION = 'mis-tareas-v4';
 const ARCHIVOS = [
-  './', './index.html', './css/app.css', './js/fechas.js', './js/store.js', './js/app.js',
+  './', './index.html', './css/app.css', './js/firebase-config.js', './js/fechas.js', './js/store.js', './js/app.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
+// Librerías de Firebase (versión fija): se guardan la primera vez para abrir la app sin señal.
+const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
@@ -16,9 +18,18 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
-  // Solo archivos propios: las llamadas a Google (Apps Script, fuentes) van directo a la red.
-  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.href.startsWith(FIREBASE_SDK)) {
+    // La versión no cambia: primero la copia guardada, si no hay, la red.
+    e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request).then((res) => {
+      if (res.ok) { const copia = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copia)); }
+      return res;
+    })));
+    return;
+  }
+  // El resto de Google (inicio de sesión, Firestore, fuentes) va directo a la red.
+  if (url.origin !== self.location.origin) return;
   // Red primero (para recibir actualizaciones) y, si no hay conexión, la copia guardada.
   e.respondWith(
     fetch(e.request).then((r) => {

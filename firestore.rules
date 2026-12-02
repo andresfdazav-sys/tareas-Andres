@@ -1,0 +1,25 @@
+rules_version = '2';
+
+// Reglas de seguridad de Mis tareas.
+// Cada persona solo puede leer y escribir SUS propios datos:
+//   usuarios/{su uid}            → su perfil (correo para los avisos)
+//   usuarios/{su uid}/tareas/…   → sus tareas laborales
+//   usuarios/{su uid}/pagos/…    → sus pagos
+// Todo lo demás está prohibido.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function esDueno(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    match /usuarios/{uid} {
+      allow read, write: if esDueno(uid);
+
+      match /{coleccion}/{id} {
+        allow read: if esDueno(uid) && coleccion in ['tareas', 'pagos'];
+        allow write: if esDueno(uid) && coleccion in ['tareas', 'pagos']
+          && (request.resource == null || request.resource.data.id == id);
+      }
+    }
+  }
+}
