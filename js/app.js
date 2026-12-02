@@ -203,7 +203,8 @@
   function vistaHoy() {
     const hoy = F.hoyIso();
     const hoyD = new Date();
-    const nombre = st.cfg.nombre ? ', ' + st.cfg.nombre : '';
+    const nombrePila = st.cfg.nombre || (st.usuario && st.usuario.nombre ? st.usuario.nombre.split(' ')[0] : '');
+    const nombre = nombrePila ? ', ' + nombrePila : '';
     const venceHoy = tareasAbiertas().filter((t) => F.diasHasta(t.entrega) <= 0).length + pagosPendientes().filter((p) => F.diasHasta(p.fecha) <= 0).length;
     const semana = tareasAbiertas().filter((t) => { const d = F.diasHasta(t.entrega); return d >= 0 && d <= 7; }).length +
       pagosPendientes().filter((p) => { const d = F.diasHasta(p.fecha); return d >= 0 && d <= 7; }).length;
@@ -219,7 +220,7 @@
       (avisos.length ? avisos.map((a) => '<p><span class="punto u-' + F.urgencia(a.tipo === 'pago' ? a.item.fecha : a.item.entrega) + '"></span>' +
         h(a.tipo === 'pago' ? a.item.concepto + ' · ' + F.dinero(a.item.monto) : a.item.titulo) + ' — ' +
         h(F.etiquetaPlazo(a.tipo === 'pago' ? a.item.fecha : a.item.entrega)) + '</p>').join('') : '<p>No tienes avisos pendientes.</p>') +
-      '<p class="nota">También te llegan por correo a las 8:00 a. m. si conectaste la Hoja de Google.</p></section>' : '';
+      '<p class="nota">También te llegan por correo a las 8:00 a. m. si activaste el aviso diario (paso 7 de la guía).</p></section>' : '';
 
     const kpis = '<div class="kpis">' +
       '<div class="kpi"><p>Vence hoy</p><strong class="t-urgente">' + venceHoy + '</strong></div>' +
@@ -587,20 +588,34 @@
   let eventoInstalar = null;
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); eventoInstalar = e; if (rutaActual().vista === 'ajustes') render(); });
 
+  const GUIA = 'https://github.com/andresfdazav-sys/tareas-Andres/blob/main/GUIA.md';
+
   function vistaAjustes() {
     const c = st.cfg;
+    const u = st.usuario;
+    const enDispositivo = S.conectado() ? S.datosEnDispositivo() : 0;
+    let cuenta;
+    if (!S.configurado()) {
+      cuenta = '<p class="ayuda">Falta conectar Firebase para que el celular, la tablet y el PC vean lo mismo y te lleguen los avisos por correo. Los pasos están en la <a href="' + GUIA + '" target="_blank" rel="noopener">guía</a>.</p>';
+    } else if (u) {
+      cuenta = '<div class="cuenta">' +
+        (u.foto ? '<img class="cuenta-foto" src="' + h(u.foto) + '" alt="" referrerpolicy="no-referrer">' : '<span class="cuenta-foto inicial" aria-hidden="true">' + h((u.nombre || u.correo || '?').charAt(0).toUpperCase()) + '</span>') +
+        '<div class="crece"><p class="cuenta-nombre">' + h(u.nombre || 'Tu cuenta') + '</p><p class="meta">' + h(u.correo) + '</p></div></div>' +
+        '<p class="estado-sync" role="status"></p>' +
+        '<div class="pie-form"><button type="button" class="btn secundario" data-accion="salir">Cerrar sesión</button></div>' +
+        (enDispositivo ? '<p class="ayuda">Este dispositivo tiene ' + enDispositivo + (enDispositivo === 1 ? ' elemento guardado' : ' elementos guardados') + ' de antes de entrar con Google. Ya se pasaron solos a tu cuenta; si falta algo, súbelos otra vez (no se duplican).</p>' +
+          '<div class="pie-form"><button type="button" class="btn secundario" data-accion="pasar-datos">Subir datos de este dispositivo</button></div>' : '');
+    } else {
+      cuenta = '<p class="ayuda">No has entrado con tu cuenta de Google.</p><div class="pie-form"><button type="button" class="btn" data-accion="entrar">Entrar con Google</button></div>';
+    }
     return '<div class="pagina form">' +
       '<header class="cab-form"><a href="#/hoy" class="enlace">Volver</a><h1>Ajustes</h1><span class="relleno"></span></header>' +
       '<form id="form-ajustes" class="formulario" novalidate>' +
-      '<div class="campo-grupo"><label class="lbl" for="a-nombre">Tu nombre</label><input id="a-nombre" name="nombre" class="campo" maxlength="40" value="' + h(c.nombre) + '" placeholder="Ej.: Andrés"></div>' +
-      '<h2 class="h-sub">Conexión con la Hoja de Google</h2>' +
-      '<p class="ayuda">Así el teléfono y el PC ven los mismos datos y te llegan los recordatorios por correo. Los pasos están en la guía <a href="https://github.com/andresfdazav-sys/tareas-Andres/blob/main/GUIA.md" target="_blank" rel="noopener">GUIA.md</a>.</p>' +
-      '<div class="campo-grupo"><label class="lbl" for="a-url">URL de la aplicación web (termina en /exec)</label><input id="a-url" name="apiUrl" class="campo" type="url" inputmode="url" autocomplete="off" value="' + h(c.apiUrl) + '" placeholder="https://script.google.com/macros/s/…/exec"></div>' +
-      '<div class="campo-grupo"><label class="lbl" for="a-token">Clave secreta</label><input id="a-token" name="token" class="campo" type="password" autocomplete="off" value="' + h(c.token) + '" placeholder="La que te mostró el paso «instalar»"></div>' +
-      '<p class="estado-sync" role="status"></p>' +
+      '<div class="campo-grupo"><label class="lbl" for="a-nombre">Tu nombre</label><input id="a-nombre" name="nombre" class="campo" maxlength="40" value="' + h(c.nombre) + '" placeholder="' + h(u && u.nombre ? u.nombre.split(' ')[0] : 'Ej.: Andrés') + '"></div>' +
       '<p class="error-form" role="alert"></p>' +
-      '<div class="pie-form"><button type="button" class="btn secundario" data-accion="sync-ahora">Sincronizar ahora</button><button type="submit" class="btn grande">Guardar y probar</button></div>' +
+      '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div>' +
       '</form>' +
+      '<section class="bloque"><h2 class="h-sub">Cuenta y sincronización</h2>' + cuenta + '</section>' +
       '<section class="bloque"><h2 class="h-sub">Copia de seguridad</h2><div class="pie-form">' +
       '<button type="button" class="btn secundario" data-accion="exportar">Descargar copia</button>' +
       '<label class="btn secundario" for="importar">Restaurar copia</label><input id="importar" type="file" accept="application/json,.json" class="oculto"></div></section>' +
@@ -608,13 +623,30 @@
       '</div>';
   }
 
+  // Pantalla de bienvenida cuando falta entrar con Google.
+  function vistaEntrar() {
+    const cargando = st.sesion === 'cargando';
+    return '<div class="entrada">' +
+      '<div class="entrada-caja">' +
+      '<img src="icons/icon.svg" alt="" width="72" height="72" class="entrada-logo">' +
+      '<h1>Mis tareas</h1>' +
+      '<p class="sub">Tus tareas laborales y pagos del mes, iguales en el celular, la tablet y el PC.</p>' +
+      (cargando ? '<p class="ayuda" role="status">Cargando…</p>' :
+        '<button type="button" class="btn grande btn-google" data-accion="entrar"' + (st.entrando ? ' disabled' : '') + '>' +
+        '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>' +
+        (st.entrando ? 'Entrando…' : 'Entrar con Google') + '</button>') +
+      '<p class="error-form" role="alert">' + h(st.error || '') + '</p>' +
+      '<p class="ayuda entrada-nota">Solo tú ves tus datos. Si tenías algo guardado en este dispositivo, se pasa solo a tu cuenta al entrar.</p>' +
+      '</div></div>';
+  }
+
   function textoEstadoSync() {
     if (!S.conectado()) return 'Modo local: los datos solo viven en este dispositivo.';
-    const pendientes = st.cola.length ? ' · ' + st.cola.length + (st.cola.length === 1 ? ' cambio' : ' cambios') + ' por enviar' : '';
-    if (st.sincronizando) return 'Sincronizando…' + pendientes;
-    if (st.error) return st.error + pendientes;
-    if (st.ultimoSync) return 'Sincronizado ' + new Date(st.ultimoSync).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) + pendientes;
-    return 'Aún sin sincronizar.' + pendientes;
+    if (st.error) return st.error;
+    if (!st.cargado) return 'Cargando tus datos…';
+    if (st.sinConexion) return 'Sin conexión. Tus cambios quedan guardados y se envían solos al volver la señal.';
+    if (st.pendientes) return 'Enviando cambios…';
+    return 'Todo sincronizado' + (st.ultimoSync ? ' · ' + new Date(st.ultimoSync).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : '');
   }
 
   // ---------- rutas ----------
@@ -630,6 +662,14 @@
   let ultimaVista = null;
   function render() {
     const r = rutaActual();
+    const sinSesion = st.sesion === 'cargando' || st.sesion === 'fuera';
+    document.body.classList.toggle('sin-sesion', sinSesion);
+    if (sinSesion) {
+      $vista.innerHTML = vistaEntrar();
+      ultimaVista = null;
+      document.title = 'Mis tareas';
+      return;
+    }
     const enfocado = document.activeElement && document.activeElement.id;
     const selPos = enfocado && document.activeElement.selectionStart;
     const esForm = r.vista.startsWith('form') || r.vista === 'ajustes';
@@ -666,8 +706,8 @@
     });
     const ind = document.getElementById('estado-conexion');
     if (ind) {
-      ind.textContent = !S.conectado() ? 'Modo local' : st.sincronizando ? 'Sincronizando…' : st.error ? 'Sin sincronizar' : st.cola.length ? 'Cambios por enviar' : 'Sincronizado';
-      ind.className = 'estado-conexion ' + (!S.conectado() || st.sincronizando || st.cola.length ? 'local' : st.error ? 'error' : 'ok');
+      ind.textContent = !S.conectado() ? 'Modo local' : st.error ? 'Sin sincronizar' : !st.cargado ? 'Cargando…' : st.sinConexion ? 'Sin conexión' : st.pendientes ? 'Enviando cambios…' : 'Sincronizado';
+      ind.className = 'estado-conexion ' + (!S.conectado() || !st.cargado || st.sinConexion || st.pendientes ? 'local' : st.error ? 'error' : 'ok');
     }
     const es = $vista.querySelector('.estado-sync');
     if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
@@ -700,7 +740,9 @@
       case 'sub-borrar': borrador.subtareas = borrador.subtareas.filter((x) => x.id !== valor); guardarListas(); break;
       case 'sg-agregar': agregarSeguimiento(); break;
       case 'sg-borrar': if (confirmarBorrado(el, '')) { borrador.seguimientos = borrador.seguimientos.filter((x) => x.id !== valor); guardarListas(); } break;
-      case 'sync-ahora': S.sincronizar(); break;
+      case 'entrar': S.entrar(); break;
+      case 'salir': S.salir().then(() => toast('Sesión cerrada')); break;
+      case 'pasar-datos': el.disabled = true; S.pasarDatosDelDispositivo().finally(() => { el.disabled = false; }); break;
       case 'exportar': exportar(); break;
       case 'instalar': if (eventoInstalar) { eventoInstalar.prompt(); eventoInstalar = null; } break;
       default: break;
@@ -810,26 +852,8 @@
       }
       location.hash = '#/pagos';
     } else if (formId === 'form-ajustes') {
-      const cfg = { nombre: String(fd.get('nombre') || '').trim(), apiUrl: String(fd.get('apiUrl') || '').trim(), token: String(fd.get('token') || '').trim() };
-      if (cfg.apiUrl && !/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec$/.test(cfg.apiUrl)) {
-        err.textContent = 'La URL debe ser la de la aplicación web de Apps Script y terminar en /exec.'; return;
-      }
-      if (cfg.apiUrl && !cfg.token) { err.textContent = 'Falta la clave secreta.'; return; }
-      err.textContent = '';
-      const btn = f.querySelector('[type=submit]');
-      btn.disabled = true; btn.textContent = 'Probando…';
-      try {
-        if (cfg.apiUrl) await S.probarConexion(cfg);
-        S.guardarCfg(cfg);
-        toast(cfg.apiUrl ? 'Conectado con tu Hoja de Google' : 'Guardado (modo local)');
-        ultimaVista = null;
-        if (cfg.apiUrl) await S.sincronizar();
-        render();
-      } catch (ex) {
-        err.textContent = 'No se pudo conectar: ' + ex.message;
-      } finally {
-        btn.disabled = false; btn.textContent = 'Guardar y probar';
-      }
+      S.guardarCfg({ nombre: String(fd.get('nombre') || '').trim() });
+      toast('Guardado');
     }
   });
 
@@ -847,8 +871,9 @@
       try {
         const d = JSON.parse(lector.result);
         if (!Array.isArray(d.tareas) || !Array.isArray(d.pagos)) throw new Error('formato');
-        S.reemplazarTodo(d);
-        toast('Copia restaurada: ' + d.tareas.length + ' tareas y ' + d.pagos.length + ' pagos');
+        S.reemplazarTodo(d)
+          .then(() => toast('Copia restaurada: ' + d.tareas.length + ' tareas y ' + d.pagos.length + ' pagos'))
+          .catch((e) => toast('No se pudo restaurar: ' + e.message));
       } catch (e) { toast('Ese archivo no es una copia válida'); }
     };
     lector.readAsText(archivo);
@@ -879,10 +904,10 @@
   window.addEventListener('hashchange', () => { ui.verAvisos = false; render(); });
   escritorio.addEventListener('change', render);
   S.alCambiar(render);
-  // Al volver a la app (p. ej. desde otra pestaña), traer cambios del otro dispositivo.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { S.sincronizar(); render(); } });
+  S.alMensaje((m) => toast(m));
+  // Al volver a la app, redibuja (p. ej. cambia "hoy" si pasó la medianoche).
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
   render();
-  S.sincronizar();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => { /* sin modo sin conexión */ });

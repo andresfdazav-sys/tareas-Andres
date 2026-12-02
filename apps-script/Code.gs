@@ -1,23 +1,27 @@
 /**
- * Mis tareas — servidor en Google Apps Script.
+ * Mis tareas — avisos diarios por correo (Google Apps Script).
  *
- * Hace tres cosas:
- *  1. Guarda las tareas y los pagos en esta Hoja de Google (pestañas "Tareas" y "Pagos").
- *  2. Sirve de API para la app web (doPost), así el teléfono y el PC ven lo mismo.
- *  3. Cada mañana envía un correo con los pagos que vencen en 3 días, mañana y hoy
- *     (y las tareas laborales con aviso), y opcionalmente crea eventos en Google Calendar.
+ * La app guarda los datos en Firebase (Firestore). Este script, cada mañana:
+ *  1. Lee de Firestore los pagos y tareas de cada persona que usa la app.
+ *  2. Le envía un correo con lo que vence en 3 días, mañana, hoy y lo vencido.
+ *  3. (Opcional) Copia todo a esta Hoja de Google, como respaldo fácil de ver.
+ *  4. (Opcional) Crea eventos en tu Google Calendar.
  *
- * Primera vez: ejecuta la función `instalar` (menú de arriba ▸ instalar ▸ Ejecutar).
- * La guía completa está en GUIA.md del repositorio.
+ * Primera vez: escribe el ID de tu proyecto de Firebase abajo y ejecuta `instalar`.
+ * La guía completa está en GUIA.md del repositorio (paso 7).
  */
 
 // ===================== AJUSTES (puedes cambiarlos) =====================
 var CONFIG = {
-  // Correo que recibe los recordatorios. Vacío = tu propia cuenta de Google.
+  // ID del proyecto de Firebase (Configuración del proyecto ▸ General ▸ "ID del proyecto").
+  FIREBASE_PROYECTO: 'PEGA_AQUI',
+  // Correo que recibe los recordatorios. Vacío = el correo con el que entras a la app.
   CORREO: '',
   // Hora del correo diario (0–23), en la zona horaria de abajo.
   HORA_AVISO: 8,
   ZONA: 'America/Bogota',
+  // true = cada mañana copia tus tareas y pagos a esta Hoja de Google (pestañas "Tareas" y "Pagos").
+  COPIA_EN_HOJA: true,
   // true = crea eventos de día completo en tu Google Calendar para cada pago.
   CALENDARIO_PAGOS: false,
   // true = también crea eventos para las fechas de entrega de las tareas laborales.
@@ -28,233 +32,145 @@ var CONFIG = {
 // =======================================================================
 
 var COLUMNAS = {
-  tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'calEventId', 'actualizado', 'subtareas', 'seguimientos'],
-  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'calEventId', 'actualizado'],
+  tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'actualizado', 'subtareas', 'seguimientos'],
+  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado'],
 };
 var HOJAS = { tarea: 'Tareas', pago: 'Pagos' };
+var COLECCIONES = { tarea: 'tareas', pago: 'pagos' };
 var CAMPOS_FECHA = ['inicio', 'entrega', 'hechaEl', 'fecha', 'pagadoEl'];
 var CAMPOS_BOOL = ['avisar', 'recurrente', 'pagado'];
 var CAMPOS_NUM = ['monto', 'dia'];
-// Listas guardadas como texto JSON en una celda: subactividades y seguimientos.
+// Listas: subactividades y seguimientos (en la Hoja van como texto JSON en una celda).
 var CAMPOS_JSON = ['subtareas', 'seguimientos'];
 
 // ---------------------------------------------------------------------------
-// Instalación
+// Instalación y pruebas (se ejecutan a mano desde el editor)
 // ---------------------------------------------------------------------------
 
-/** Ejecuta esta función una vez. Prepara la hoja, la clave secreta y el aviso diario. */
+/** Ejecuta esta función una vez: revisa la conexión con Firebase y programa el aviso diario. */
 function instalar() {
-  var props = PropertiesService.getScriptProperties();
-  var libro = obtenerLibro_();
-  props.setProperty('LIBRO_ID', libro.getId());
-  prepararHoja_(libro, 'tarea');
-  prepararHoja_(libro, 'pago');
-
-  var token = props.getProperty('TOKEN');
-  if (!token) {
-    token = Utilities.getUuid().replace(/-/g, '');
-    props.setProperty('TOKEN', token);
-  }
+  revisarConfig_();
+  var usuarios = leerUsuarios_();
+  Logger.log('Conexión con Firebase correcta. Cuentas que ya usan la app: ' + usuarios.length +
+    (usuarios.length ? ' (' + usuarios.map(function (u) { return u.correo; }).join(', ') + ')' : ' — entra a la app con Google al menos una vez.'));
 
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'enviarRecordatorios') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('enviarRecordatorios').timeBased().everyDays(1)
     .atHour(CONFIG.HORA_AVISO).inTimezone(CONFIG.ZONA).create();
+  Logger.log('Aviso diario programado entre las ' + CONFIG.HORA_AVISO + ':00 y las ' + (CONFIG.HORA_AVISO + 1) + ':00 (' + CONFIG.ZONA + ').');
 
-  Logger.log('Listo. Hoja: ' + libro.getUrl());
-  Logger.log('Aviso diario programado cerca de las ' + CONFIG.HORA_AVISO + ':00 (' + CONFIG.ZONA + ').');
-  Logger.log('TU CLAVE SECRETA (cópiala en Ajustes de la app): ' + token);
+  if (CONFIG.COPIA_EN_HOJA) {
+    var libro = obtenerLibro_();
+    PropertiesService.getScriptProperties().setProperty('LIBRO_ID', libro.getId());
+    copiarAHojaAhora();
+    Logger.log('Copia en la Hoja: ' + libro.getUrl());
+  }
+  Logger.log('Listo. Para probar el correo ejecuta la función probarCorreo.');
 }
 
-/** Muestra de nuevo la clave secreta en el registro de ejecución. */
-function verClave() {
-  Logger.log('Clave secreta: ' + PropertiesService.getScriptProperties().getProperty('TOKEN'));
-}
-
-/** Crea una clave nueva (la anterior deja de funcionar en todos los dispositivos). */
-function cambiarClave() {
-  var token = Utilities.getUuid().replace(/-/g, '');
-  PropertiesService.getScriptProperties().setProperty('TOKEN', token);
-  Logger.log('Nueva clave secreta: ' + token);
-}
-
-/** Envía ahora mismo el correo de prueba (aunque no haya nada que avisar). */
+/** Envía ahora mismo el correo (aunque no haya nada que avisar), para probar. */
 function probarCorreo() {
   enviarRecordatorios(true);
 }
 
-function obtenerLibro_() {
-  var id = PropertiesService.getScriptProperties().getProperty('LIBRO_ID');
-  if (id) {
-    try { return SpreadsheetApp.openById(id); } catch (e) { /* se borró: creamos otra */ }
-  }
-  var activo = null;
-  try { activo = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { /* script independiente */ }
-  return activo || SpreadsheetApp.create('Mis tareas (datos)');
-}
-
-function prepararHoja_(libro, tipo) {
-  var hoja = libro.getSheetByName(HOJAS[tipo]);
-  if (!hoja) hoja = libro.insertSheet(HOJAS[tipo]);
-  var cols = COLUMNAS[tipo];
-  hoja.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
-  hoja.setFrozenRows(1);
-  // Texto plano para que Sheets no convierta fechas ni ids.
-  hoja.getRange(1, 1, hoja.getMaxRows(), cols.length).setNumberFormat('@');
-  var iMonto = cols.indexOf('monto');
-  if (iMonto >= 0) hoja.getRange(2, iMonto + 1, hoja.getMaxRows() - 1, 1).setNumberFormat('#,##0');
-  return hoja;
-}
-
-// ---------------------------------------------------------------------------
-// API para la app web
-// ---------------------------------------------------------------------------
-
-function doGet() {
-  return ContentService.createTextOutput('La API de Mis tareas está funcionando. Abre la app y pega esta URL en Ajustes.');
-}
-
-function doPost(e) {
-  var respuesta;
-  try {
-    var cuerpo = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    var token = PropertiesService.getScriptProperties().getProperty('TOKEN');
-    if (!token) throw new Error('Falta ejecutar la función instalar en Apps Script.');
-    if (!iguales_(String(cuerpo.token || ''), token)) throw new Error('Clave secreta incorrecta.');
-
-    if (cuerpo.action === 'ping') {
-      respuesta = { ok: true, mensaje: 'Conectado' };
-    } else if (cuerpo.action === 'sync') {
-      var lock = LockService.getScriptLock();
-      lock.waitLock(20000);
-      try {
-        respuesta = sincronizar_(Array.isArray(cuerpo.ops) ? cuerpo.ops : []);
-      } finally {
-        lock.releaseLock();
-      }
-    } else {
-      throw new Error('Acción desconocida.');
-    }
-  } catch (err) {
-    respuesta = { ok: false, error: String(err && err.message ? err.message : err) };
-  }
-  return ContentService.createTextOutput(JSON.stringify(respuesta)).setMimeType(ContentService.MimeType.JSON);
-}
-
-function iguales_(a, b) {
-  if (a.length !== b.length) return false;
-  var r = 0;
-  for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return r === 0;
-}
-
-/** Aplica los cambios que mandó la app y devuelve todos los datos. */
-function sincronizar_(ops) {
+/** Copia ahora mismo tus tareas y pagos de Firebase a esta Hoja de Google. */
+function copiarAHojaAhora() {
+  revisarConfig_();
+  var u = usuarioPrincipal_(leerUsuarios_());
+  if (!u) { Logger.log('Aún nadie ha entrado a la app con Google: no hay nada que copiar.'); return; }
   var libro = obtenerLibro_();
-  var datos = { tarea: leerTodo_(libro, 'tarea'), pago: leerTodo_(libro, 'pago') };
-  var cambiado = { tarea: false, pago: false };
-
-  ops.forEach(function (op) {
-    var tipo = op.tipo === 'tarea' ? 'tarea' : op.tipo === 'pago' ? 'pago' : null;
-    if (!tipo) return;
-    var lista = datos[tipo];
-    if (op.action === 'upsert' && op.item && op.item.id) {
-      var i = indicePorId_(lista, op.item.id);
-      if (i >= 0) {
-        // Gana el cambio más reciente (por si dos dispositivos editaron sin conexión).
-        if (lista[i].actualizado && op.item.actualizado && String(lista[i].actualizado) > String(op.item.actualizado)) return;
-        lista[i] = mezclar_(lista[i], op.item, tipo);
-      } else {
-        lista.push(mezclar_({}, op.item, tipo));
-      }
-      cambiado[tipo] = true;
-    } else if (op.action === 'delete' && op.id) {
-      var j = indicePorId_(lista, op.id);
-      if (j >= 0) {
-        borrarEvento_(lista[j].calEventId);
-        lista.splice(j, 1);
-        cambiado[tipo] = true;
-      }
-    }
-  });
-
-  if (cambiado.pago && CONFIG.CALENDARIO_PAGOS) sincronizarCalendario_(datos.pago, 'pago');
-  if (cambiado.tarea && CONFIG.CALENDARIO_TAREAS) sincronizarCalendario_(datos.tarea, 'tarea');
-  if (cambiado.tarea) escribirTodo_(libro, 'tarea', datos.tarea);
-  if (cambiado.pago) escribirTodo_(libro, 'pago', datos.pago);
-
-  return { ok: true, tareas: datos.tarea, pagos: datos.pago };
+  PropertiesService.getScriptProperties().setProperty('LIBRO_ID', libro.getId());
+  escribirTodo_(libro, 'tarea', leerColeccion_(u.id, 'tarea'));
+  escribirTodo_(libro, 'pago', leerColeccion_(u.id, 'pago'));
+  Logger.log('Copiado a ' + libro.getUrl());
 }
 
-function indicePorId_(lista, id) {
-  for (var i = 0; i < lista.length; i++) if (String(lista[i].id) === String(id)) return i;
-  return -1;
+function revisarConfig_() {
+  if (!CONFIG.FIREBASE_PROYECTO || /PEGA/i.test(CONFIG.FIREBASE_PROYECTO)) {
+    throw new Error('Falta el ID de tu proyecto de Firebase: escríbelo arriba en CONFIG.FIREBASE_PROYECTO (paso 7 de la guía).');
+  }
 }
 
-function mezclar_(previo, nuevo, tipo) {
-  var r = {};
-  COLUMNAS[tipo].forEach(function (c) {
-    r[c] = Object.prototype.hasOwnProperty.call(nuevo, c) ? nuevo[c] : previo[c];
-  });
-  return normalizar_(r);
+// ---------------------------------------------------------------------------
+// Lectura de Firestore (API REST, con tu propia cuenta de Google)
+// ---------------------------------------------------------------------------
+
+var usarProyectoDeCuota_ = true;
+
+function pedirFirestore_(ruta, params) {
+  var url = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(CONFIG.FIREBASE_PROYECTO) +
+    '/databases/(default)/documents/' + ruta;
+  var q = Object.keys(params || {}).filter(function (k) { return params[k]; })
+    .map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  if (q) url += '?' + q;
+  for (var intento = 0; intento < 2; intento++) {
+    var cab = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+    if (usarProyectoDeCuota_) cab['X-Goog-User-Project'] = CONFIG.FIREBASE_PROYECTO;
+    var r = UrlFetchApp.fetch(url, { headers: cab, muteHttpExceptions: true });
+    var codigo = r.getResponseCode();
+    if (codigo === 200) return JSON.parse(r.getContentText() || '{}');
+    if (codigo === 403 && usarProyectoDeCuota_) { usarProyectoDeCuota_ = false; continue; }
+    var texto = r.getContentText();
+    if (codigo === 404) throw new Error('No se encontró el proyecto o la base de datos de Firebase "' + CONFIG.FIREBASE_PROYECTO + '". Revisa el ID y que hayas creado Firestore (pasos 1 y 4 de la guía).');
+    if (codigo === 403) throw new Error('Firebase no dio permiso. Usa en Apps Script la misma cuenta de Google con la que creaste el proyecto de Firebase. Detalle: ' + texto.slice(0, 300));
+    throw new Error('Firestore respondió ' + codigo + ': ' + texto.slice(0, 300));
+  }
 }
 
-function normalizar_(o) {
-  Object.keys(o).forEach(function (k) {
-    var v = o[k];
-    if (v === undefined || v === null) v = '';
-    if (v instanceof Date) v = Utilities.formatDate(v, CONFIG.ZONA, 'yyyy-MM-dd');
-    if (CAMPOS_JSON.indexOf(k) >= 0) v = leerLista_(v);
-    else if (CAMPOS_BOOL.indexOf(k) >= 0) v = v === true || String(v).toUpperCase() === 'TRUE' || v === 1 || v === '1';
-    else if (CAMPOS_NUM.indexOf(k) >= 0) v = v === '' ? '' : Number(String(v).replace(/[^\d.-]/g, '')) || 0;
-    else if (CAMPOS_FECHA.indexOf(k) >= 0) v = String(v).slice(0, 10);
-    else v = String(v);
-    o[k] = v;
-  });
-  return o;
+/** Lista todos los documentos de una colección (de 300 en 300). */
+function listar_(ruta) {
+  var docs = [], token = '';
+  do {
+    var j = pedirFirestore_(ruta, { pageSize: 300, pageToken: token });
+    docs = docs.concat(j.documents || []);
+    token = j.nextPageToken || '';
+  } while (token);
+  return docs;
 }
 
-function leerLista_(v) {
-  if (Array.isArray(v)) return v;
-  if (!v) return [];
-  try { var l = JSON.parse(String(v)); return Array.isArray(l) ? l : []; } catch (e) { return []; }
-}
-
-function leerTodo_(libro, tipo) {
-  var hoja = libro.getSheetByName(HOJAS[tipo]) || prepararHoja_(libro, tipo);
-  var valores = hoja.getDataRange().getValues();
-  if (valores.length < 2) return [];
-  var cab = valores[0].map(String);
-  return valores.slice(1).filter(function (f) { return f[0] !== '' && f[0] != null; }).map(function (f) {
-    var o = {};
-    COLUMNAS[tipo].forEach(function (c) {
-      var i = cab.indexOf(c);
-      o[c] = i >= 0 ? f[i] : '';
-    });
-    return normalizar_(o);
+/** Personas que han entrado a la app: [{ id, correo, nombre }]. */
+function leerUsuarios_() {
+  return listar_('usuarios').map(function (d) {
+    var o = desdeFirestore_({ mapValue: { fields: d.fields || {} } });
+    return { id: d.name.split('/').pop(), correo: String(o.correo || ''), nombre: String(o.nombre || '') };
   });
 }
 
-function escribirTodo_(libro, tipo, lista) {
-  var hoja = libro.getSheetByName(HOJAS[tipo]) || prepararHoja_(libro, tipo);
-  var cols = COLUMNAS[tipo];
-  // Reescribe los títulos por si la hoja es de una versión anterior (columnas nuevas).
-  hoja.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
-  var ultima = hoja.getLastRow();
-  if (ultima > 1) hoja.getRange(2, 1, ultima - 1, Math.max(cols.length, hoja.getLastColumn())).clearContent();
-  if (!lista.length) return;
-  var filas = lista.map(function (o) {
-    return cols.map(function (c) {
-      if (CAMPOS_JSON.indexOf(c) >= 0) { var l = leerLista_(o[c]); return l.length ? JSON.stringify(l) : ''; }
-      return o[c] === undefined ? '' : o[c];
-    });
+/** Tareas o pagos de una persona, con el mismo formato que usaba la Hoja. */
+function leerColeccion_(uid, tipo) {
+  return listar_('usuarios/' + encodeURIComponent(uid) + '/' + COLECCIONES[tipo]).map(function (d) {
+    var o = desdeFirestore_({ mapValue: { fields: d.fields || {} } });
+    if (!o.id) o.id = d.name.split('/').pop();
+    return mezclar_({}, o, tipo);
   });
-  var rango = hoja.getRange(2, 1, filas.length, cols.length);
-  rango.setNumberFormat('@');
-  var iMonto = cols.indexOf('monto');
-  if (iMonto >= 0) hoja.getRange(2, iMonto + 1, filas.length, 1).setNumberFormat('#,##0');
-  rango.setValues(filas);
+}
+
+/** Convierte un valor del formato de Firestore a un valor normal de JavaScript. */
+function desdeFirestore_(v) {
+  if (!v || typeof v !== 'object') return '';
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return '';
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(desdeFirestore_);
+  if ('mapValue' in v) {
+    var o = {}, f = v.mapValue.fields || {};
+    Object.keys(f).forEach(function (k) { o[k] = desdeFirestore_(f[k]); });
+    return o;
+  }
+  return '';
+}
+
+/** La cuenta del dueño de este script (o la única que haya). */
+function usuarioPrincipal_(usuarios) {
+  var yo = '';
+  try { yo = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); } catch (e) { /* sin permiso */ }
+  for (var i = 0; i < usuarios.length; i++) if (usuarios[i].correo.toLowerCase() === yo) return usuarios[i];
+  return usuarios.length === 1 ? usuarios[0] : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -262,28 +178,40 @@ function escribirTodo_(libro, tipo, lista) {
 // ---------------------------------------------------------------------------
 
 /**
- * Lo ejecuta el activador cada mañana. Manda un solo correo con todo lo que vence.
+ * Lo ejecuta el activador cada mañana. Manda un solo correo por persona con todo lo que vence.
  * @param {boolean=} forzar Envía el correo aunque no haya nada (para probar).
  */
 function enviarRecordatorios(forzar) {
   forzar = forzar === true;
-  var libro = obtenerLibro_();
-  var pagos = leerTodo_(libro, 'pago');
-  var tareas = leerTodo_(libro, 'tarea');
+  revisarConfig_();
+  var usuarios = leerUsuarios_();
+  if (!usuarios.length) { Logger.log('Aún nadie ha entrado a la app con Google.'); return; }
+  var principal = usuarioPrincipal_(usuarios);
   var hoy = Utilities.formatDate(new Date(), CONFIG.ZONA, 'yyyy-MM-dd');
-  var avisos = calcularAvisos(pagos, tareas, hoy);
 
-  if (CONFIG.CALENDARIO_PAGOS || CONFIG.CALENDARIO_TAREAS) {
-    if (CONFIG.CALENDARIO_PAGOS) sincronizarCalendario_(pagos, 'pago');
-    if (CONFIG.CALENDARIO_TAREAS) sincronizarCalendario_(tareas, 'tarea');
-    escribirTodo_(libro, 'pago', pagos);
-    escribirTodo_(libro, 'tarea', tareas);
-  }
+  usuarios.forEach(function (u) {
+    var pagos = leerColeccion_(u.id, 'pago');
+    var tareas = leerColeccion_(u.id, 'tarea');
 
-  if (!avisos.total && !forzar) return;
-  var correo = CONFIG.CORREO || Session.getEffectiveUser().getEmail();
-  var msj = armarCorreo(avisos, hoy, CONFIG.URL_APP);
-  MailApp.sendEmail({ to: correo, subject: msj.asunto, htmlBody: msj.html, body: msj.texto, name: 'Mis tareas' });
+    if (principal && u.id === principal.id) {
+      if (CONFIG.COPIA_EN_HOJA) {
+        try {
+          var libro = obtenerLibro_();
+          escribirTodo_(libro, 'tarea', tareas);
+          escribirTodo_(libro, 'pago', pagos);
+        } catch (e) { Logger.log('No se pudo copiar a la Hoja: ' + e); }
+      }
+      if (CONFIG.CALENDARIO_PAGOS) sincronizarCalendario_(pagos, 'pago');
+      if (CONFIG.CALENDARIO_TAREAS) sincronizarCalendario_(tareas, 'tarea');
+    }
+
+    var avisos = calcularAvisos(pagos, tareas, hoy);
+    var destino = CONFIG.CORREO || u.correo;
+    if (!destino || (!avisos.total && !forzar)) return;
+    var msj = armarCorreo(avisos, hoy, CONFIG.URL_APP);
+    MailApp.sendEmail({ to: destino, subject: msj.asunto, htmlBody: msj.html, body: msj.texto, name: 'Mis tareas' });
+    Logger.log('Correo enviado a ' + destino + ' (' + avisos.total + ' avisos).');
+  });
 }
 
 /**
@@ -388,9 +316,14 @@ function armarCorreo(av, hoy, urlApp) {
 // Google Calendar (opcional)
 // ---------------------------------------------------------------------------
 
+/** Crea o actualiza un evento por cada pago/tarea. Recuerda los eventos en las propiedades del script. */
 function sincronizarCalendario_(lista, tipo) {
+  var props = PropertiesService.getScriptProperties();
+  var prefijo = 'CAL:' + tipo + ':';
   var cal = CalendarApp.getDefaultCalendar();
+  var vistos = {};
   lista.forEach(function (it) {
+    vistos[prefijo + it.id] = true;
     var fecha = tipo === 'pago' ? it.fecha : it.entrega;
     if (!fecha) return;
     var listo = tipo === 'pago' ? it.pagado === true : it.estado === 'hecha';
@@ -400,11 +333,12 @@ function sincronizarCalendario_(lista, tipo) {
     var p = fecha.split('-').map(Number);
     var dia = new Date(p[0], p[1] - 1, p[2]);
     try {
-      var ev = it.calEventId ? cal.getEventById(it.calEventId) : null;
+      var idEv = props.getProperty(prefijo + it.id);
+      var ev = idEv ? cal.getEventById(idEv) : null;
       if (!ev) {
         if (listo) return; // no creamos eventos para cosas ya hechas
         ev = cal.createAllDayEvent(titulo, dia, { description: 'Creado por Mis tareas' });
-        it.calEventId = ev.getId();
+        props.setProperty(prefijo + it.id, ev.getId());
         return;
       }
       if (ev.getTitle() !== titulo) ev.setTitle(titulo);
@@ -414,15 +348,90 @@ function sincronizarCalendario_(lista, tipo) {
       Logger.log('Calendario: no se pudo actualizar "' + titulo + '": ' + e);
     }
   });
+  // Borra los eventos de lo que ya se eliminó en la app.
+  Object.keys(props.getProperties()).forEach(function (k) {
+    if (k.indexOf(prefijo) !== 0 || vistos[k]) return;
+    try { var ev = cal.getEventById(props.getProperty(k)); if (ev) ev.deleteEvent(); } catch (e) { /* ya no existe */ }
+    props.deleteProperty(k);
+  });
 }
 
-function borrarEvento_(id) {
-  if (!id || !(CONFIG.CALENDARIO_PAGOS || CONFIG.CALENDARIO_TAREAS)) return;
-  try {
-    var ev = CalendarApp.getDefaultCalendar().getEventById(id);
-    if (ev) ev.deleteEvent();
-  } catch (e) { /* ya no existe */ }
+// ---------------------------------------------------------------------------
+// Copia en la Hoja de Google
+// ---------------------------------------------------------------------------
+
+function obtenerLibro_() {
+  var id = PropertiesService.getScriptProperties().getProperty('LIBRO_ID');
+  if (id) {
+    try { return SpreadsheetApp.openById(id); } catch (e) { /* se borró: creamos otra */ }
+  }
+  var activo = null;
+  try { activo = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { /* script independiente */ }
+  return activo || SpreadsheetApp.create('Mis tareas (datos)');
+}
+
+function prepararHoja_(libro, tipo) {
+  var hoja = libro.getSheetByName(HOJAS[tipo]);
+  if (!hoja) hoja = libro.insertSheet(HOJAS[tipo]);
+  var cols = COLUMNAS[tipo];
+  hoja.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+  hoja.setFrozenRows(1);
+  // Texto plano para que Sheets no convierta fechas ni ids.
+  hoja.getRange(1, 1, hoja.getMaxRows(), cols.length).setNumberFormat('@');
+  var iMonto = cols.indexOf('monto');
+  if (iMonto >= 0) hoja.getRange(2, iMonto + 1, hoja.getMaxRows() - 1, 1).setNumberFormat('#,##0');
+  return hoja;
+}
+
+function mezclar_(previo, nuevo, tipo) {
+  var r = {};
+  COLUMNAS[tipo].forEach(function (c) {
+    r[c] = Object.prototype.hasOwnProperty.call(nuevo, c) ? nuevo[c] : previo[c];
+  });
+  return normalizar_(r);
+}
+
+function normalizar_(o) {
+  Object.keys(o).forEach(function (k) {
+    var v = o[k];
+    if (v === undefined || v === null) v = '';
+    if (v instanceof Date) v = Utilities.formatDate(v, CONFIG.ZONA, 'yyyy-MM-dd');
+    if (CAMPOS_JSON.indexOf(k) >= 0) v = leerLista_(v);
+    else if (CAMPOS_BOOL.indexOf(k) >= 0) v = v === true || String(v).toUpperCase() === 'TRUE' || v === 1 || v === '1';
+    else if (CAMPOS_NUM.indexOf(k) >= 0) v = v === '' ? '' : Number(String(v).replace(/[^\d.-]/g, '')) || 0;
+    else if (CAMPOS_FECHA.indexOf(k) >= 0) v = String(v).slice(0, 10);
+    else v = String(v);
+    o[k] = v;
+  });
+  return o;
+}
+
+function leerLista_(v) {
+  if (Array.isArray(v)) return v;
+  if (!v) return [];
+  try { var l = JSON.parse(String(v)); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+}
+
+function escribirTodo_(libro, tipo, lista) {
+  var hoja = libro.getSheetByName(HOJAS[tipo]) || prepararHoja_(libro, tipo);
+  var cols = COLUMNAS[tipo];
+  // Reescribe los títulos por si la hoja es de una versión anterior (columnas nuevas).
+  hoja.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+  var ultima = hoja.getLastRow();
+  if (ultima > 1) hoja.getRange(2, 1, ultima - 1, Math.max(cols.length, hoja.getLastColumn())).clearContent();
+  if (!lista.length) return;
+  var filas = lista.map(function (o) {
+    return cols.map(function (c) {
+      if (CAMPOS_JSON.indexOf(c) >= 0) { var l = leerLista_(o[c]); return l.length ? JSON.stringify(l) : ''; }
+      return o[c] === undefined ? '' : o[c];
+    });
+  });
+  var rango = hoja.getRange(2, 1, filas.length, cols.length);
+  rango.setNumberFormat('@');
+  var iMonto = cols.indexOf('monto');
+  if (iMonto >= 0) hoja.getRange(2, iMonto + 1, filas.length, 1).setNumberFormat('#,##0');
+  rango.setValues(filas);
 }
 
 // Para las pruebas automáticas en Node (no afecta a Apps Script).
-if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo };
+if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo, desdeFirestore_: desdeFirestore_, mezclar_: mezclar_ };
