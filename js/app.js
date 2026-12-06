@@ -577,39 +577,43 @@
   // Un "plan" es una compra a cuotas o un préstamo que hiciste: cada cuota es un documento en pagos
   // con plan (id), planNombre, contraparte (tarjeta o persona), cuota, cuotas y, en préstamos, tipo 'cobro'.
   function cuotasDe(planId) { return todos().filter((p) => p.plan === planId).sort((a, b) => a.cuota - b.cuota); }
+  // compra = compra a cuotas · deuda = préstamo que te hicieron · prestamo = préstamo que hiciste (cobro).
+  const tipoPlan = (p) => (p.tipo === 'cobro' ? 'prestamo' : p.planTipo === 'deuda' ? 'deuda' : 'compra');
   function planes(tipo) {
     const mapa = {};
-    todos().filter((p) => p.plan && (tipo === 'prestamo' ? p.tipo === 'cobro' : p.tipo !== 'cobro')).forEach((p) => { (mapa[p.plan] = mapa[p.plan] || []).push(p); });
+    todos().filter((p) => p.plan && tipoPlan(p) === tipo).forEach((p) => { (mapa[p.plan] = mapa[p.plan] || []).push(p); });
     return Object.keys(mapa).map((id) => infoPlan(id, mapa[id].sort((a, b) => a.cuota - b.cuota)));
   }
   function infoPlan(id, l) {
     const p0 = l[0];
     const pend = l.filter((x) => !x.pagado);
     return {
-      id, l, nombre: p0.planNombre, contraparte: p0.contraparte || '', tipo: p0.tipo === 'cobro' ? 'prestamo' : 'compra',
+      id, l, nombre: p0.planNombre, contraparte: p0.contraparte || '', tipo: tipoPlan(p0),
       total: Number(p0.planTotal) || l.reduce((s, x) => s + Number(x.monto || 0), 0), cuotas: p0.cuotas || l.length,
       pagadas: l.filter((x) => x.pagado).length, falta: sumaMontos(pend), proxima: pend.sort(porFecha('fecha'))[0] || null,
       ultima: l[l.length - 1].fecha, nota: p0.planNota || '',
     };
   }
   function resumenCuotasCorto() {
-    const c = planes('compra').filter((x) => x.falta > 0), pr = planes('prestamo').filter((x) => x.falta > 0);
+    const c = planes('compra').concat(planes('deuda')).filter((x) => x.falta > 0), pr = planes('prestamo').filter((x) => x.falta > 0);
     const partes = [];
-    if (c.length) partes.push(c.length + (c.length === 1 ? ' compra' : ' compras') + ' · debes ' + F.dinero(c.reduce((s, x) => s + x.falta, 0)));
+    if (c.length) partes.push('debes ' + F.dinero(c.reduce((s, x) => s + x.falta, 0)));
     if (pr.length) partes.push('te deben ' + F.dinero(pr.reduce((s, x) => s + x.falta, 0)));
-    return partes.length ? partes.join(' · ') : 'Compras con tarjeta y plata que prestaste';
+    return partes.length ? partes.join(' · ') : 'Compras con tarjeta y préstamos';
   }
   function filaPlan(x) {
     const pct = x.cuotas ? Math.round(x.pagadas / x.cuotas * 100) : 0;
     const prestamo = x.tipo === 'prestamo';
     const prox = x.proxima ? (prestamo ? 'Próximo cobro ' : 'Próxima cuota ') + F.corta(x.proxima.fecha) + ' · ' + F.dinero(x.proxima.monto) : (prestamo ? 'Te pagó todo' : 'Terminada');
     return '<button type="button" class="fila-plan" data-accion="ver-plan" data-id="' + h(x.id) + '">' +
-      '<span class="fila-cat-cab"><span class="crece">' + h(prestamo ? x.contraparte : x.nombre) + '</span><strong>' + x.pagadas + ' de ' + x.cuotas + '</strong></span>' +
+      '<span class="fila-cat-cab"><span class="crece">' + h(prestamo || x.tipo === 'deuda' ? x.contraparte : x.nombre) + '</span><strong>' + x.pagadas + ' de ' + x.cuotas + '</strong></span>' +
       '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' +
-      '<span class="meta">' + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · ' : '') + h(prox) + (prestamo && x.nombre !== x.contraparte && x.nombre ? ' · ' + h(x.nombre) : '') + '</span></button>';
+      '<span class="meta">' + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · ' : '') + h(prox) + ((prestamo || x.tipo === 'deuda') && x.nombre !== x.contraparte && x.nombre && !/^Préstamo de /.test(x.nombre) ? ' · ' + h(x.nombre) : '') + '</span></button>';
   }
   function vistaCuotas() {
     const compras = planes('compra').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
+    const deudas = planes('deuda').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
+    const deActivas = deudas.filter((x) => x.falta > 0), deTerminadas = deudas.filter((x) => x.falta <= 0);
     const prestamos = planes('prestamo').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
     // Lo que se paga de cada tarjeta este mes.
     const mes = F.hoyIso().slice(0, 7);
@@ -620,12 +624,16 @@
     const prActivos = prestamos.filter((x) => x.falta > 0), prTerminados = prestamos.filter((x) => x.falta <= 0);
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab-form"><a href="#/pagos" class="enlace">Pagos</a><h1>Cuotas y préstamos</h1><span class="relleno"></span></header>' +
-      '<div class="totales"><div><p>Debes en cuotas</p><strong class="t-urgente">' + F.dinero(activas.reduce((s, x) => s + x.falta, 0)) + '</strong></div>' +
+      '<div class="totales"><div><p>Debes en cuotas y préstamos</p><strong class="t-urgente">' + F.dinero(activas.concat(deActivas).reduce((s, x) => s + x.falta, 0)) + '</strong></div>' +
       '<div><p>Te deben</p><strong class="t-ok">' + F.dinero(prActivos.reduce((s, x) => s + x.falta, 0)) + '</strong></div></div>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras a cuotas</h2><a href="#/plan/nuevo/compra">+ Agregar</a></div>' +
       (tarjetas.length ? '<p class="ayuda">Este mes: ' + tarjetas.map((t) => h(t) + ' ' + F.dinero(porTarjeta[t])).join(' · ') + '</p>' : '') +
       '<div class="por-cat">' + (activas.length ? activas.map(filaPlan).join('') : vacio('No tienes compras a cuotas pendientes.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaPlan).join('') + '</div></details>' : '') +
+      '</section>' +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Préstamos que debes</h2><a href="#/plan/nuevo/deuda">+ Agregar</a></div>' +
+      '<div class="por-cat">' + (deActivas.length ? deActivas.map(filaPlan).join('') : vacio('No tienes préstamos por pagar.')) + '</div>' +
+      (deTerminadas.length ? '<details class="terminadas"><summary>Pagados · ' + deTerminadas.length + '</summary><div class="por-cat">' + deTerminadas.map(filaPlan).join('') + '</div></details>' : '') +
       '</section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Préstamos que hiciste</h2><a href="#/plan/nuevo/prestamo">+ Agregar</a></div>' +
       '<div class="por-cat">' + (prActivos.length ? prActivos.map(filaPlan).join('') : vacio('Nadie te debe plata por ahora.')) + '</div>' +
@@ -638,10 +646,11 @@
     const x = infoPlan(id, l);
     const prestamo = x.tipo === 'prestamo';
     const pct = Math.round(x.pagadas / x.cuotas * 100);
-    const titulo = prestamo ? 'Préstamo a ' + x.contraparte : x.nombre;
+    const deuda = x.tipo === 'deuda';
+    const titulo = prestamo ? 'Préstamo a ' + x.contraparte : deuda ? 'Préstamo de ' + x.contraparte : x.nombre;
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>' + h(titulo) + '</h1><a class="enlace" href="#/plan/' + encodeURIComponent(id) + '/editar">Editar</a></header>' +
-      '<section class="resumen"><div class="resumen-cab"><p>' + h(prestamo ? (x.nombre && x.nombre !== x.contraparte ? x.nombre : 'Le prestaste') : (x.contraparte || 'Compra a cuotas')) + '</p><p>' + x.pagadas + ' de ' + x.cuotas + (prestamo ? ' recibidas' : ' pagadas') + '</p></div>' +
+      '<section class="resumen"><div class="resumen-cab"><p>' + h(prestamo ? (x.nombre && x.nombre !== x.contraparte ? x.nombre : 'Le prestaste') : deuda ? (/^Préstamo de /.test(x.nombre) ? 'Te prestaron' : x.nombre) : (x.contraparte || 'Compra a cuotas')) + '</p><p>' + x.pagadas + ' de ' + x.cuotas + (prestamo ? ' recibidas' : ' pagadas') + '</p></div>' +
       '<p class="resumen-total">' + F.dinero(x.total) + '</p>' +
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
       '<p class="resumen-pie">' + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · última cuota ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : (prestamo ? 'Te pagó todo' : 'Terminaste de pagarla')) + '</p></section>' +
@@ -650,11 +659,14 @@
         '<span class="num-cuota">' + c.cuota + '</span>' +
         '<span class="crece"><strong>' + F.dinero(c.monto) + '</strong><span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
         (c.pagado ? '<span class="ok-circulo">' + icono('check', 14, 2.6) + '</span>' : botonPagado(c)) + '</li>').join('') + '</ol>' +
-      '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-plan" data-id="' + h(id) + '">Eliminar ' + (prestamo ? 'préstamo' : 'compra') + '</button></div>' +
+      '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-plan" data-id="' + h(id) + '">Eliminar ' + (prestamo || deuda ? 'préstamo' : 'compra') + '</button></div>' +
       '</div>';
   }
   function tarjetasUsadas() {
     return Array.from(new Set(pagos().filter((p) => p.plan && p.contraparte).map((p) => p.contraparte))).sort((a, b) => a.localeCompare(b, 'es'));
+  }
+  function acreedoresUsados() {
+    return Array.from(new Set(pagos().filter((p) => p.planTipo === 'deuda').map((p) => p.contraparte).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
   }
   function personasUsadas() {
     return Array.from(new Set(cobros().map((p) => p.contraparte).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -665,6 +677,7 @@
     const x = id ? infoPlan(id, l) : null;
     const tipo = x ? x.tipo : tipoNuevo;
     const prestamo = tipo === 'prestamo';
+    const deuda = tipo === 'deuda';
     const p0 = l[0] || {};
     const pend = l.filter((c) => !c.pagado);
     const valorCuota = pend.length ? pend[0].monto : (p0.monto || '');
@@ -674,17 +687,20 @@
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
     const catActual = x ? catDe(p0) : (categorias().includes('Deudas') ? 'Deudas' : 'Otros');
     const opcionesCat = categorias().includes(catActual) ? categorias() : categorias().concat([catActual]);
-    const lista = prestamo ? personasUsadas() : tarjetasUsadas();
-    return '<div class="pagina form">' + cabForm((x ? 'Editar ' : 'Nuevo ') + (prestamo ? 'préstamo' : 'compra a cuotas'), x ? '#/plan/' + encodeURIComponent(id) : '#/cuotas') +
+    const lista = prestamo ? personasUsadas() : deuda ? acreedoresUsados() : tarjetasUsadas();
+    return '<div class="pagina form">' + cabForm(prestamo ? 'Préstamo que hiciste' : deuda ? 'Préstamo que debes' : (x ? 'Editar compra' : 'Compra a cuotas'), x ? '#/plan/' + encodeURIComponent(id) : '#/cuotas') +
       '<form id="form-plan" class="formulario" novalidate>' +
-      (prestamo
+      (deuda
+        ? '<div class="campo-grupo"><label class="lbl" for="pl-quien">¿Quién te prestó?</label><input id="pl-quien" name="contraparte" class="campo" required maxlength="60" list="pl-lista" value="' + h(x ? x.contraparte : '') + '" placeholder="Ej.: Banco de Bogotá o Carlos"></div>' +
+          '<div class="campo-grupo"><label class="lbl" for="pl-nombre">Para qué <span class="suave">(opcional)</span></label><input id="pl-nombre" name="nombre" class="campo" maxlength="80" value="' + h(x && !/^Préstamo de /.test(x.nombre) ? x.nombre : '') + '" placeholder="Ej.: Libre inversión"></div>'
+        : prestamo
         ? '<div class="campo-grupo"><label class="lbl" for="pl-quien">¿A quién le prestaste?</label><input id="pl-quien" name="contraparte" class="campo" required maxlength="60" list="pl-lista" value="' + h(x ? x.contraparte : '') + '" placeholder="Ej.: Juan Pérez"></div>' +
           '<div class="campo-grupo"><label class="lbl" for="pl-nombre">Para qué <span class="suave">(opcional)</span></label><input id="pl-nombre" name="nombre" class="campo" maxlength="80" value="' + h(x && x.nombre !== x.contraparte ? x.nombre : '') + '" placeholder="Ej.: Arreglo de la moto"></div>'
         : '<div class="campo-grupo"><label class="lbl" for="pl-nombre">¿Qué compraste?</label><input id="pl-nombre" name="nombre" class="campo" required maxlength="80" value="' + h(x ? x.nombre : '') + '" placeholder="Ej.: Nevera"></div>' +
           '<div class="campo-grupo"><label class="lbl" for="pl-quien">Tarjeta</label><input id="pl-quien" name="contraparte" class="campo" maxlength="40" list="pl-lista" value="' + h(x ? x.contraparte : '') + '" placeholder="Ej.: Visa Bancolombia"></div>') +
       '<datalist id="pl-lista">' + lista.map((t) => '<option value="' + h(t) + '">').join('') + '</datalist>' +
       '<div class="dos">' +
-        '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : 'Valor de la compra <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : deuda ? '¿Cuánto te prestaron? <span class="suave">(opcional)</span>' : 'Valor de la compra <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-cuota">Valor de cada cuota</label><input id="pl-cuota" name="valorCuota" class="campo destacado" required inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(valorCuota)) + '" placeholder="$ 0"></div>' +
       '</div>' +
       '<div class="dos">' +
@@ -704,12 +720,14 @@
   function guardarPlan(f, fd, err) {
     const tipo = fd.get('tipo');
     const prestamo = tipo === 'prestamo';
+    const deuda = tipo === 'deuda';
     const contraparte = String(fd.get('contraparte') || '').trim();
-    const nombre = String(fd.get('nombre') || '').trim() || (prestamo ? contraparte : '');
+    const nombre = String(fd.get('nombre') || '').trim() || (prestamo ? contraparte : deuda ? 'Préstamo de ' + contraparte : '');
     const valor = F.leerMonto(fd.get('valorCuota'));
     const n = Math.floor(Number(fd.get('cuotas')));
     const primera = fd.get('primera');
     if (prestamo && !contraparte) { err.textContent = 'Escribe a quién le prestaste.'; f.contraparte.focus(); return false; }
+    if (deuda && !contraparte) { err.textContent = 'Escribe quién te prestó.'; f.contraparte.focus(); return false; }
     if (!prestamo && !nombre) { err.textContent = 'Escribe qué compraste.'; f.nombre.focus(); return false; }
     if (!valor) { err.textContent = 'Escribe el valor de cada cuota.'; f.valorCuota.focus(); return false; }
     if (!(n >= 1 && n <= 120)) { err.textContent = 'El número de cuotas debe estar entre 1 y 120.'; f.cuotas.focus(); return false; }
@@ -727,10 +745,11 @@
       categoria: prestamo ? 'Préstamos' : String(fd.get('categoria') || 'Otros'),
     };
     if (prestamo) comun.tipo = 'cobro';
+    if (deuda) comun.planTipo = 'deuda';
     for (let i = 1; i <= n; i++) {
       const previa = existentes.find((c) => c.cuota === i);
       const fecha = F.sumarMeses(primera, i - 1, dia);
-      const concepto = (prestamo ? 'Cobro a ' + contraparte : nombre) + ' · cuota ' + i + ' de ' + n;
+      const concepto = (prestamo ? 'Cobro a ' + contraparte : deuda && !/^Préstamo de /.test(nombre) ? 'Préstamo de ' + contraparte + ' (' + nombre + ')' : nombre) + ' · cuota ' + i + ' de ' + n;
       if (previa && previa.pagado) { S.upsert('pago', Object.assign({}, previa, comun, { concepto })); continue; }
       const yaPagada = !previa && i <= pagadasYa;
       S.upsert('pago', Object.assign({}, previa || {}, comun, {
@@ -740,7 +759,7 @@
     }
     existentes.filter((c) => c.cuota > n).forEach((c) => S.eliminar('pago', c.id));
     location.hash = '#/plan/' + encodeURIComponent(id);
-    toast(existentes.length ? 'Guardado' : (prestamo ? 'Préstamo guardado' : 'Compra guardada') + ': ' + n + ' cuotas');
+    toast(existentes.length ? 'Guardado' : (prestamo || deuda ? 'Préstamo guardado' : 'Compra guardada') + ': ' + n + ' cuotas');
     return true;
   }
 
@@ -1093,7 +1112,7 @@
     const [a, b] = partes;
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
     if (a === 'cuotas') return { vista: 'cuotas', seccion: 'pagos' };
-    if (a === 'plan' && b === 'nuevo') return { vista: 'form-plan', tipo: partes[2] === 'prestamo' ? 'prestamo' : 'compra', id: null, seccion: 'pagos' };
+    if (a === 'plan' && b === 'nuevo') return { vista: 'form-plan', tipo: ['prestamo', 'deuda'].includes(partes[2]) ? partes[2] : 'compra', id: null, seccion: 'pagos' };
     if (a === 'plan' && partes[2] === 'editar') return { vista: 'form-plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'plan') return { vista: 'plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'pago') return { vista: 'form-pago', id: b === 'nuevo' ? null : decodeURIComponent(b || ''), seccion: 'pagos' };
