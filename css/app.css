@@ -517,3 +517,9 @@ body.sin-sesion .vista { padding-bottom: 0; }
 .vinculo { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: var(--primario-claro); color: var(--texto); border: 0; font-size: 14px; flex-wrap: wrap; cursor: pointer; }
 section.vinculo { cursor: default; }
 section.vinculo p { flex: 1 1 220px; margin: 0; }
+.intereses { border: 1px solid var(--borde); border-radius: 14px; background: var(--superficie); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.intereses summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.intereses[open] summary { margin-bottom: 8px; }
+.intereses > * + * { margin-top: 10px; }
+.calculo { background: var(--primario-claro); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.lista-cuotas .crece .meta + .meta { margin-top: 1px; }
