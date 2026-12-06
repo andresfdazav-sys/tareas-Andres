@@ -33,11 +33,11 @@ var CONFIG = {
 
 var COLUMNAS = {
   tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'actualizado', 'subtareas', 'seguimientos'],
-  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria'],
+  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria', 'fechaCargo', 'diaCargo', 'variable', 'montoBase'],
 };
 var HOJAS = { tarea: 'Tareas', pago: 'Pagos' };
 var COLECCIONES = { tarea: 'tareas', pago: 'pagos' };
-var CAMPOS_FECHA = ['inicio', 'entrega', 'hechaEl', 'fecha', 'pagadoEl'];
+var CAMPOS_FECHA = ['inicio', 'entrega', 'hechaEl', 'fecha', 'pagadoEl', 'fechaCargo'];
 var CAMPOS_BOOL = ['avisar', 'recurrente', 'pagado'];
 var CAMPOS_NUM = ['monto', 'dia'];
 // Listas: subactividades y seguimientos (en la Hoja van como texto JSON en una celda).
@@ -284,8 +284,8 @@ function armarCorreo(av, hoy, urlApp) {
     av[k].forEach(function (a) {
       var it = a.item, linea, detalle;
       if (a.tipo === 'pago') {
-        linea = it.concepto + ' · ' + dinero_(it.monto);
-        detalle = 'Pago' + (it.categoria ? ' · ' + it.categoria : '') + ' · ' + fechaLarga_(it.fecha) + (it.recurrente ? ' · mensual' : '') + (a.d < 0 ? ' · hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
+        linea = it.concepto + ' · ' + (it.variable === true ? '≈ ' : '') + dinero_(it.monto);
+        detalle = 'Pago' + (it.categoria ? ' · ' + it.categoria : '') + ' · límite ' + fechaLarga_(it.fecha) + (it.recurrente ? ' · mensual' : '') + (a.d < 0 ? ' · hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
       } else {
         linea = it.titulo;
         var subs = leerLista_(it.subtareas), faltan = subs.filter(function (x) { return !x.hecha; }).length;

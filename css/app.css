@@ -459,3 +459,18 @@ body.sin-sesion .vista { padding-bottom: 0; }
 .btn-icono.plano:disabled { opacity: 0.3; }
 .agregar-cat { display: flex; gap: 8px; margin-top: 10px; }
 .agregar-cat .campo { flex: 1; min-width: 0; }
+
+/* Valor variable, historial y ventana del valor real */
+.aprox { color: var(--suave); font-weight: 600; }
+.lbl .suave { color: var(--suave); font-weight: 400; }
+.historial ul { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--borde); border-radius: 14px; background: var(--superficie); }
+.historial li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: 14px; }
+.historial li + li { border-top: 1px solid var(--borde); }
+.historial li .meta { font-size: 12px; color: var(--suave); }
+.dialogo { border: 0; border-radius: 18px; padding: 20px; width: min(420px, calc(100vw - 32px)); box-shadow: 0 20px 60px rgba(15, 23, 42, .25); }
+.dialogo::backdrop { background: rgba(15, 23, 42, .45); }
+.dialogo h2 { font-size: 18px; margin: 0 0 4px; }
+.dialogo .monto-fila { margin: 14px 0 4px; }
+.dialogo .pie-form { justify-content: flex-end; }
+#dlg-monto { border: 0; border-bottom: 2px solid var(--borde-campo); background: transparent; font-size: 30px; font-weight: 700; width: 200px; max-width: 55vw; text-align: center; padding: 0; }
+#dlg-monto:focus { outline: none; border-bottom-color: var(--primario); }
