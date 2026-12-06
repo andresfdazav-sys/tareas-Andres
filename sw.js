@@ -1,6 +1,6 @@
 // Service worker: guarda la app para abrirla sin conexión.
 // Cambia VERSION cada vez que publiques cambios para que los teléfonos se actualicen.
-const VERSION = 'mis-tareas-v5';
+const VERSION = 'mis-tareas-v6';
 const ARCHIVOS = [
   './', './index.html', './css/app.css', './js/firebase-config.js', './js/fechas.js', './js/store.js', './js/app.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
@@ -31,11 +31,13 @@ self.addEventListener('fetch', (e) => {
   // El resto de Google (inicio de sesión, Firestore, fuentes) va directo a la red.
   if (url.origin !== self.location.origin) return;
   // Red primero (para recibir actualizaciones) y, si no hay conexión, la copia guardada.
+  // 'no-cache' obliga a preguntarle a GitHub si hay versión nueva (si no, el navegador
+  // podía seguir usando la vieja hasta 10 minutos después de publicar).
   e.respondWith(
-    fetch(e.request).then((r) => {
+    fetch(new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })).then((r) => {
       const copia = r.clone();
       caches.open(VERSION).then((c) => c.put(e.request, copia));
       return r;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match('./index.html')))
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))
   );
 });
