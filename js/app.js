@@ -54,6 +54,31 @@
 
   // Categorías de pagos: se configuran en Ajustes (se guardan en la cuenta).
   // "Otros" siempre existe y va de última; los pagos sin categoría cuentan como "Otros".
+  // Quincenas: días configurados en Ajustes (15 y 30 si no se han tocado).
+  const diasQ = () => Q.diasValidos(st.diasQuincena);
+  // Pagos pendientes que se cubren con la quincena que llega en "fechaQ" (vencen antes de la siguiente).
+  function pagosDeQuincena(fechaQ, incluirVencidos) {
+    const hasta = Q.quincenaSiguiente(fechaQ, diasQ());
+    return pagosPendientes().filter((p) => p.fecha < hasta && (incluirVencidos || p.fecha >= fechaQ)).sort(porFecha('fecha'));
+  }
+  const sumaMontos = (l) => l.reduce((s, p) => s + Number(p.monto || 0), 0);
+
+  function tarjetaQuincena() {
+    const hoy = F.hoyIso();
+    const llegaHoy = Q.esQuincena(hoy, diasQ());
+    const fechaQ = llegaHoy ? hoy : Q.quincenaSiguiente(hoy, diasQ());
+    const l = pagosDeQuincena(fechaQ, llegaHoy);
+    const hasta = Q.quincenaSiguiente(fechaQ, diasQ());
+    return '<section class="quincena' + (llegaHoy ? ' hoy' : '') + '">' +
+      '<p class="q-titulo">' + (llegaHoy ? 'Hoy llega tu quincena' : 'Próxima quincena: ' + h(F.larga(fechaQ).toLowerCase())) + '</p>' +
+      (l.length
+        ? '<p class="q-total">' + F.dinero(sumaMontos(l)) + '</p><p class="q-sub">' + l.length + (l.length === 1 ? ' pago vence' : ' pagos vencen') + ' antes de la siguiente (' + h(F.corta(hasta)) + ')' + (llegaHoy ? ', con los atrasados' : '') + '</p>' +
+          '<ul>' + l.slice(0, 5).map((p) => '<li><span class="crece">' + h(p.concepto) + ' · ' + h(F.corta(p.fecha)) + '</span><strong>' + F.dinero(p.monto) + '</strong></li>').join('') +
+          (l.length > 5 ? '<li class="meta">y ' + (l.length - 5) + ' más</li>' : '') + '</ul>'
+        : '<p class="q-sub">No tienes pagos que venzan antes del ' + h(F.corta(hasta)) + '.</p>') +
+      '</section>';
+  }
+
   const CATEGORIAS_BASE = ['Vivienda', 'Servicios', 'Transporte', 'Deudas'];
   const catDe = (p) => String((p && p.categoria) || '').trim() || 'Otros';
   function categoriasPropias() {
@@ -315,8 +340,10 @@
     const avisos = avisosPendientes();
     const mesNombre = F.MESES[hoyD.getMonth()];
 
+    const qHoy = Q.esQuincena(hoy, diasQ()) ? pagosDeQuincena(hoy, true) : null;
     const panelAvisos = ui.verAvisos ? '<section class="panel-avisos" aria-label="Avisos">' +
       '<h2>Avisos de los próximos 3 días</h2>' +
+      (qHoy ? '<p><span class="punto u-ok"></span>Hoy llega tu quincena: ' + qHoy.length + (qHoy.length === 1 ? ' pago' : ' pagos') + ' por ' + F.dinero(sumaMontos(qHoy)) + ' antes de la siguiente</p>' : '') +
       (avisos.length ? avisos.map((a) => '<p><span class="punto u-' + F.urgencia(a.tipo === 'pago' ? a.item.fecha : a.item.entrega) + '"></span>' +
         h(a.tipo === 'pago' ? a.item.concepto + ' · ' + F.dinero(a.item.monto) : a.item.titulo) + ' — ' +
         h(F.etiquetaPlazo(a.tipo === 'pago' ? a.item.fecha : a.item.entrega)) + '</p>').join('') : '<p>No tienes avisos pendientes.</p>') +
@@ -334,9 +361,9 @@
       const pag = pagosPendientes().sort(porFecha('fecha')).slice(0, 6);
       return '<div class="pagina">' +
         '<header class="cab-escritorio"><div><p class="sub">' + h(F.larga(hoy)) + ' de ' + hoyD.getFullYear() + '</p><h1>Hola' + h(nombre) + '</h1></div>' +
-        '<div class="acciones">' + botonAvisos(avisos.length) +
+        '<div class="acciones">' + botonAvisos(avisos.length + (qHoy ? 1 : 0)) +
         '<a class="btn secundario" href="#/tarea/nueva">+ Nueva tarea</a><a class="btn" href="#/pago/nuevo">+ Nuevo pago</a></div></header>' +
-        panelAvisos + kpis +
+        panelAvisos + kpis + tarjetaQuincena() +
         '<div class="dos-columnas">' +
           '<section class="caja"><div class="caja-cab"><h2>Laboral · próximas entregas</h2><a href="#/laboral">Ver tablero</a></div>' +
             '<div class="lista">' + (lab.length ? lab.map((t) => tarjetaTarea(t, false)).join('') : vacio('No hay entregas pendientes.')) + '</div></section>' +
@@ -351,9 +378,9 @@
 
     return '<div class="pagina movil">' +
       '<header class="cab"><div><p class="sub">' + h(F.larga(hoy)) + '</p><h1>Hola' + h(nombre) + '</h1></div>' +
-      '<div class="acciones">' + botonAvisos(avisos.length) +
+      '<div class="acciones">' + botonAvisos(avisos.length + (qHoy ? 1 : 0)) +
       '<a class="btn-icono" href="#/ajustes" aria-label="Ajustes">' + icono('ajustes', 20) + '</a></div></header>' +
-      panelAvisos + kpis + tarjetaResumen(r, pct, mesNombre, false) +
+      panelAvisos + kpis + tarjetaQuincena() + tarjetaResumen(r, pct, mesNombre, false) +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Para hoy</h2><a href="#/laboral">Ver todo</a></div>' +
       '<div class="lista">' + (items.length ? items.map((i) => i.html).join('') : vacio('Nada vence hoy ni mañana. ¡Buen día!')) + '</div></section>' +
       '</div>';
@@ -494,10 +521,22 @@
       (!cat && catsMes.length > 1 ? resumenCategorias(rTodo.delMes, catsMes) : '') +
       '<div class="lista">' +
         (urgentes.length ? seccion('Pendientes', urgentes.map((p) => tarjetaPago(p)).join('')) : '') +
-        (proximos.length ? seccion('Próximos', proximos.map((p) => tarjetaPago(p)).join('')) : '') +
+        gruposPorQuincena(proximos) +
         (!urgentes.length && !proximos.length ? vacio(r.delMes.length ? 'Todo pagado este mes.' : (cat ? 'No hay pagos de ' + cat + ' en este mes.' : 'No hay pagos en este mes. Toca + para agregar uno.')) : '') +
         (pagadosL.length ? seccion('Pagados en ' + F.MESES[m] + ' · ' + pagadosL.length, pagadosL.map(filaPagado).join('')) : '') +
       '</div>' + (escritorio.matches ? '' : fab('#/pago/nuevo', 'Nuevo pago')) + '</div>';
+  }
+
+  // Pagos próximos agrupados por la quincena con la que se pagan.
+  function gruposPorQuincena(lista) {
+    const grupos = [];
+    lista.forEach((p) => {
+      const q = Q.quincenaDe(p.fecha, diasQ());
+      const g = grupos.find((x) => x.q === q);
+      if (g) g.l.push(p); else grupos.push({ q, l: [p] });
+    });
+    return grupos.map((g) => '<p class="seccion seccion-q"><span>Con la quincena del ' + h(F.corta(g.q)) + '</span><span>' + F.dinero(sumaMontos(g.l)) + '</span></p>' +
+      g.l.map((p) => tarjetaPago(p)).join('')).join('');
   }
 
   // Cuánto suma cada categoría en el mes y cuánto falta. Tocar una fila la filtra.
@@ -526,6 +565,8 @@
     pagos().forEach((p) => add(p.fecha, { tipo: 'pago', t: p.concepto, monto: p.monto, u: F.urgencia(p.fecha, p.pagado), id: p.id }));
     return mapa;
   }
+  function esDiaQuincena(f) { return Q.esQuincena(f, diasQ());
+  }
 
   function vistaCalendario() {
     const hoyD = new Date();
@@ -550,16 +591,17 @@
         : '<span class="puntos">' + evs.slice(0, 3).map((e) => '<span class="punto u-' + e.u + '"></span>').join('') + '</span>';
       const etiqueta = d.getDate() + ' de ' + F.MESES[d.getMonth()] + (evs.length ? ', ' + evs.length + (evs.length === 1 ? ' elemento' : ' elementos') : '');
       celdas.push('<button type="button" class="' + clases + '" data-accion="dia" data-valor="' + f + '" aria-label="' + h(etiqueta) + '"' + (f === ui.calDia ? ' aria-pressed="true"' : '') + '>' +
-        '<span class="num">' + d.getDate() + '</span>' + contenido + '</button>');
+        '<span class="num">' + d.getDate() + (esDiaQuincena(f) ? '<span class="marca-q" title="Quincena">$</span>' : '') + '</span>' + contenido + '</button>');
     }
     const dows = (grande ? ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] : ['L', 'M', 'M', 'J', 'V', 'S', 'D']).map((x) => '<span class="dow">' + x + '</span>').join('');
     const leyenda = '<div class="leyenda"><span><i class="punto u-urgente"></i>Urgente</span><span><i class="punto u-pronto"></i>Pronto</span><span><i class="punto u-tiempo"></i>Con tiempo</span><span><i class="punto u-ok"></i>Hecho o pagado</span></div>';
     const evDia = mapa[ui.calDia] || [];
     const tituloDia = (ui.calDia === hoy ? 'Hoy, ' : '') + F.larga(ui.calDia).replace(/^./, (c) => (ui.calDia === hoy ? c.toLowerCase() : c));
     const listaDia = '<section class="bloque"><h2 class="h-dia">' + h(tituloDia) + '</h2><div class="lista">' +
+      (esDiaQuincena(ui.calDia) ? '<p class="fila-ev quincena-ev"><span class="punto u-ok"></span><span class="crece">Llega tu quincena</span><span class="meta">Quincena</span></p>' : '') +
       (evDia.length ? evDia.map((e) => '<button type="button" class="fila-ev" data-accion="' + (e.tipo === 'tarea' ? 'editar-tarea' : 'editar-pago') + '" data-id="' + h(e.id) + '">' +
         '<span class="punto u-' + e.u + '"></span><span class="crece">' + h(e.t) + (e.tipo === 'pago' ? ' · ' + F.dinero(e.monto) : '') + '</span><span class="meta">' + (e.tipo === 'tarea' ? 'Laboral' : 'Pago') + '</span></button>').join('')
-        : vacio('Nada programado este día.')) + '</div></section>';
+        : (esDiaQuincena(ui.calDia) ? '' : vacio('Nada programado este día.'))) + '</div></section>';
 
     return '<div class="pagina' + (grande ? '' : ' movil') + '">' +
       '<header class="cab' + (grande ? '-escritorio centro' : '') + '"><div class="cab-fila"><h1>' + h(F.mesAnio(a, m)) + '</h1>' +
@@ -778,6 +820,9 @@
       '<header class="cab-form"><a href="#/hoy" class="enlace">Volver</a><h1>Ajustes</h1><span class="relleno"></span></header>' +
       '<form id="form-ajustes" class="formulario" novalidate>' +
       '<div class="campo-grupo"><label class="lbl" for="a-nombre">Tu nombre</label><input id="a-nombre" name="nombre" class="campo" maxlength="40" value="' + h(c.nombre) + '" placeholder="' + h(u && u.nombre ? u.nombre.split(' ')[0] : 'Ej.: Andrés') + '"></div>' +
+      '<div class="dos"><div class="campo-grupo"><label class="lbl" for="a-q1">Primera quincena</label><input id="a-q1" name="q1" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + diasQ()[0] + '"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="a-q2">Segunda quincena</label><input id="a-q2" name="q2" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + (diasQ()[1] || '') + '"></div></div>' +
+      '<p class="ayuda-campo">Días del mes en que recibes tu pago. Si cae en sábado, domingo o festivo, la app lo pasa al día hábil anterior. Un 30 en febrero es el último día del mes.</p>' +
       '<p class="error-form" role="alert"></p>' +
       '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div>' +
       '</form>' +
@@ -1089,6 +1134,11 @@
       }
       location.hash = '#/pagos';
     } else if (formId === 'form-ajustes') {
+      const q = [Number(fd.get('q1')), Number(fd.get('q2'))].filter((x) => x >= 1 && x <= 31);
+      if (Number(fd.get('q1')) && !q.includes(Number(fd.get('q1')))) { err.textContent = 'La quincena debe ser un día entre 1 y 31.'; return; }
+      if (Number(fd.get('q2')) && !q.includes(Number(fd.get('q2')))) { err.textContent = 'La quincena debe ser un día entre 1 y 31.'; return; }
+      const dias = Array.from(new Set(q)).sort((a, b) => a - b);
+      if (dias.join() !== diasQ().join()) S.guardarQuincenas(dias.length ? dias : [15, 30]);
       S.guardarCfg({ nombre: String(fd.get('nombre') || '').trim() });
       toast('Guardado');
     }

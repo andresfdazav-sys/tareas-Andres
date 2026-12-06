@@ -86,3 +86,30 @@ assert.strictEqual(avFs.tres.length, 1);
 assert.strictEqual(avFs.vencidos.length, 1);
 assert.match(armarCorreo(avFs, '2026-12-02', '').texto, /1\/2 subactividades/);
 console.log('OK: lectura de Firestore');
+
+// Quincenas: la copia del Apps Script da lo mismo que la de la app, y el correo avisa el día que llega.
+const Q = require(path.join(__dirname, '..', 'js', 'quincenas.js'));
+const { fechaQuincena, festivosColombia } = ctx.module.exports;
+assert.deepStrictEqual(Array.from(festivosColombia(2026)), ['2026-01-01', '2026-01-12', '2026-03-23', '2026-04-02', '2026-04-03', '2026-05-01', '2026-05-18', '2026-06-08', '2026-06-15', '2026-06-29', '2026-07-20', '2026-08-07', '2026-08-17', '2026-10-12', '2026-11-02', '2026-11-16', '2026-12-08', '2026-12-25']);
+for (let a = 2025; a <= 2035; a++) {
+  assert.deepStrictEqual(Array.from(festivosColombia(a)), Q.festivosColombia(a));
+  for (let m = 1; m <= 12; m++) for (const d of [15, 30]) assert.strictEqual(fechaQuincena(a, m, d), Q.fechaQuincena(a, m, d));
+}
+assert.strictEqual(Q.fechaQuincena(2026, 3, 15), '2026-03-13'); // domingo -> viernes
+assert.strictEqual(Q.fechaQuincena(2026, 6, 15), '2026-06-12'); // lunes festivo -> viernes
+assert.strictEqual(Q.fechaQuincena(2027, 2, 30), '2027-02-26'); // febrero: último día (domingo) -> viernes
+assert.strictEqual(Q.quincenaSiguiente('2026-12-15', [15, 30]), '2026-12-30');
+assert.strictEqual(Q.quincenaDe('2026-12-06', [15, 30]), '2026-11-30');
+const pq = [
+  { id: 'v', concepto: 'Agua', monto: 50000, fecha: '2026-12-10', pagado: false, avisos: '' },
+  { id: 'x', concepto: 'Arriendo', monto: 1800000, fecha: '2026-12-28', pagado: false, avisos: '' },
+  { id: 'y', concepto: 'Tarjeta', monto: 300000, fecha: '2026-12-30', pagado: false, avisos: '' },
+];
+const avQ = calcularAvisos(pq, [], '2026-12-15', [15, 30]);
+assert.deepStrictEqual(avQ.quincena.pagos.map((p) => p.id), ['v', 'x']);
+assert.strictEqual(avQ.quincena.total, 1850000);
+const msjQ = armarCorreo(avQ, '2026-12-15', '');
+assert.match(msjQ.asunto, /Hoy llega tu quincena: 2 pagos por \$ 1\.850\.000 antes del 30 de diciembre/);
+assert.match(msjQ.texto, /HOY LLEGA TU QUINCENA/);
+assert.strictEqual(calcularAvisos(pq, [], '2026-12-14', [15, 30]).quincena, null);
+console.log('OK: quincenas y festivos');
