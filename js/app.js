@@ -14,6 +14,7 @@
     temaFiltro: '',
     verAvisos: false,
     pagosMes: null,
+    pagosCat: '', // '' = todas las categorías
     calMes: null,
     calDia: null,
   };
@@ -48,6 +49,23 @@
   const pagos = () => st.datos.pagos;
   const tareasAbiertas = () => tareas().filter((t) => t.estado !== 'hecha');
   const pagosPendientes = () => pagos().filter((p) => !p.pagado);
+
+  // Categorías de pagos: unas sugeridas + las que Andrés vaya escribiendo.
+  // Los pagos viejos sin categoría cuentan como "Otros".
+  const CATEGORIAS_BASE = ['Vivienda', 'Servicios', 'Transporte', 'Deudas', 'Otros'];
+  const catDe = (p) => String((p && p.categoria) || '').trim() || 'Otros';
+  function categorias() {
+    const propias = Array.from(new Set(pagos().map(catDe))).filter((c) => !CATEGORIAS_BASE.includes(c))
+      .sort((a, b) => a.localeCompare(b, 'es'));
+    return CATEGORIAS_BASE.slice(0, -1).concat(propias, ['Otros']);
+  }
+  // Mismo nombre aunque se escriba con otras mayúsculas ("vivienda" = "Vivienda").
+  function normalizarCat(txt) {
+    const t = String(txt || '').trim().replace(/\s+/g, ' ');
+    if (!t) return 'Otros';
+    const igual = categorias().find((c) => c.toLocaleLowerCase('es') === t.toLocaleLowerCase('es'));
+    return igual || t.charAt(0).toLocaleUpperCase('es') + t.slice(1);
+  }
   const porFecha = (campo) => (a, b) => String(a[campo] || '9999').localeCompare(String(b[campo] || '9999'));
 
   function toast(msg, accion) {
@@ -75,7 +93,7 @@
         siguiente = {
           id: serie + '-' + fecha.slice(0, 7), serie, concepto: p.concepto, monto: p.monto, fecha,
           dia: p.dia || F.aFecha(p.fecha).getDate(), recurrente: true, pagado: false, pagadoEl: '',
-          avisos: p.avisos || '3,1,0',
+          avisos: p.avisos || '3,1,0', categoria: catDe(p),
         };
         S.upsert('pago', siguiente);
       }
@@ -163,8 +181,8 @@
       '<div class="cuerpo fila">' +
         '<div class="crece">' +
           '<button type="button" class="titulo" data-accion="editar-pago" data-id="' + h(p.id) + '">' + h(p.concepto) + '</button>' +
-          (compacta ? '<p class="meta">Pago · ' + F.dinero(p.monto) + '</p>'
-            : '<p class="monto">' + F.dinero(p.monto) + '</p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
+          (compacta ? '<p class="meta">Pago · ' + h(catDe(p)) + ' · ' + F.dinero(p.monto) + '</p>'
+            : '<p class="monto">' + F.dinero(p.monto) + '<span class="chip cat">' + h(catDe(p)) + '</span></p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
         '</div>' + botonPagado(p) +
       '</div></article>';
   }
@@ -172,7 +190,7 @@
   function filaPagado(p) {
     return '<article class="tarjeta pagado"><span class="ok-circulo">' + icono('check', 16, 2.6) + '</span>' +
       '<div class="crece"><button type="button" class="titulo apagado" data-accion="editar-pago" data-id="' + h(p.id) + '">' + h(p.concepto) + '</button>' +
-      '<p class="meta">Pagado el ' + (p.pagadoEl ? F.corta(p.pagadoEl) : F.corta(p.fecha)) + '</p></div>' +
+      '<p class="meta">' + h(catDe(p)) + ' · Pagado el ' + (p.pagadoEl ? F.corta(p.pagadoEl) : F.corta(p.fecha)) + '</p></div>' +
       '<p class="monto-apagado">' + F.dinero(p.monto) + '</p></article>';
   }
 
@@ -358,10 +376,22 @@
     const hoyD = new Date();
     if (!ui.pagosMes) ui.pagosMes = { a: hoyD.getFullYear(), m: hoyD.getMonth() };
     const { a, m } = ui.pagosMes;
-    const r = resumenMes(a, m);
+    const rTodo = resumenMes(a, m);
     const esMesActual = a === hoyD.getFullYear() && m === hoyD.getMonth();
+    const atrasadosTodo = esMesActual ? pagosPendientes().filter((p) => p.fecha < F.iso(new Date(a, m, 1))).sort(porFecha('fecha')) : [];
+    // Categorías que tienen pagos en este mes (o atrasados): son los filtros que se muestran.
+    const catsMes = categorias().filter((c) => rTodo.delMes.concat(atrasadosTodo).some((p) => catDe(p) === c));
+    if (ui.pagosCat && !catsMes.includes(ui.pagosCat)) catsMes.push(ui.pagosCat);
+    const cat = ui.pagosCat;
+    const enCat = (p) => !cat || catDe(p) === cat;
+    const delMesCat = rTodo.delMes.filter(enCat);
+    const r = {
+      delMes: delMesCat,
+      total: delMesCat.reduce((s, p) => s + Number(p.monto || 0), 0),
+      falta: delMesCat.filter((p) => !p.pagado).reduce((s, p) => s + Number(p.monto || 0), 0),
+    };
     const pendientesMes = r.delMes.filter((p) => !p.pagado).sort(porFecha('fecha'));
-    const atrasados = esMesActual ? pagosPendientes().filter((p) => p.fecha < F.iso(new Date(a, m, 1))).sort(porFecha('fecha')) : [];
+    const atrasados = atrasadosTodo.filter(enCat);
     const urgentes = atrasados.concat(pendientesMes.filter((p) => F.diasHasta(p.fecha) <= 0));
     const proximos = pendientesMes.filter((p) => F.diasHasta(p.fecha) > 0);
     const pagadosL = r.delMes.filter((p) => p.pagado).sort((x, y) => String(y.pagadoEl || '').localeCompare(String(x.pagadoEl || '')));
@@ -372,15 +402,37 @@
       '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-pagos" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
       '<span>' + h(F.nombreMes(m)) + (a !== hoyD.getFullYear() ? ' ' + a : '') + '</span>' +
       '<button type="button" class="btn-icono plano" data-accion="mes-pagos" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
-      '<div class="totales"><div><p>Total del mes</p><strong>' + F.dinero(r.total) + '</strong></div>' +
+      '<div class="totales"><div><p>' + (cat ? 'Total ' + h(cat) : 'Total del mes') + '</p><strong>' + F.dinero(r.total) + '</strong></div>' +
       '<div><p>Por pagar</p><strong class="' + (porPagar > 0 ? 't-urgente' : 't-ok') + '">' + F.dinero(porPagar) + '</strong></div></div>' +
+      (catsMes.length > 1 || cat ? '<div class="filtros" role="group" aria-label="Filtrar por categoría">' +
+        [['', 'Todas']].concat(catsMes.map((c) => [c, c])).map(([k, txt]) => '<button type="button" class="filtro' + (cat === k ? ' activo' : '') + '" data-accion="filtro-cat" data-valor="' + h(k) + '" aria-pressed="' + (cat === k) + '">' + h(txt) + '</button>').join('') +
+        '</div>' : '') +
       (escritorio.matches ? '<a class="btn" href="#/pago/nuevo">+ Nuevo pago</a>' : '') + '</header>' +
+      (!cat && catsMes.length > 1 ? resumenCategorias(rTodo.delMes, catsMes) : '') +
       '<div class="lista">' +
         (urgentes.length ? seccion('Pendientes', urgentes.map((p) => tarjetaPago(p)).join('')) : '') +
         (proximos.length ? seccion('Próximos', proximos.map((p) => tarjetaPago(p)).join('')) : '') +
-        (!urgentes.length && !proximos.length ? vacio(r.delMes.length ? 'Todo pagado este mes.' : 'No hay pagos en este mes. Toca + para agregar uno.') : '') +
+        (!urgentes.length && !proximos.length ? vacio(r.delMes.length ? 'Todo pagado este mes.' : (cat ? 'No hay pagos de ' + cat + ' en este mes.' : 'No hay pagos en este mes. Toca + para agregar uno.')) : '') +
         (pagadosL.length ? seccion('Pagados en ' + F.MESES[m] + ' · ' + pagadosL.length, pagadosL.map(filaPagado).join('')) : '') +
       '</div>' + (escritorio.matches ? '' : fab('#/pago/nuevo', 'Nuevo pago')) + '</div>';
+  }
+
+  // Cuánto suma cada categoría en el mes y cuánto falta. Tocar una fila la filtra.
+  function resumenCategorias(delMes, cats) {
+    const filas = cats.map((c) => {
+      const l = delMes.filter((p) => catDe(p) === c);
+      const total = l.reduce((s, p) => s + Number(p.monto || 0), 0);
+      const falta = l.filter((p) => !p.pagado).reduce((s, p) => s + Number(p.monto || 0), 0);
+      return { c, total, falta };
+    }).filter((x) => x.total > 0).sort((x, y) => y.total - x.total);
+    if (!filas.length) return '';
+    const max = filas[0].total;
+    return '<section class="por-cat" aria-label="Pagos por categoría"><p class="seccion">Por categoría</p>' +
+      filas.map((x) => '<button type="button" class="fila-cat" data-accion="filtro-cat" data-valor="' + h(x.c) + '">' +
+        '<span class="fila-cat-cab"><span class="crece">' + h(x.c) + '</span><strong>' + F.dinero(x.total) + '</strong></span>' +
+        '<span class="barra-cat" aria-hidden="true"><span style="width:' + Math.max(4, Math.round(x.total / max * 100)) + '%"></span></span>' +
+        '<span class="meta">' + (x.falta > 0 ? 'Faltan ' + F.dinero(x.falta) : 'Todo pagado') + '</span></button>').join('') +
+      '</section>';
   }
 
   // ---------- vista: Calendario ----------
@@ -559,7 +611,8 @@
   function vistaFormPago(id) {
     const existente = id ? pagos().find((p) => p.id === id) : null;
     if (id && !existente) return vacioNoEncontrado('#/pagos');
-    const p = existente || { concepto: '', monto: '', fecha: F.hoyIso(), recurrente: true, pagado: false, avisos: '3,1,0' };
+    const p = existente || { concepto: '', monto: '', fecha: F.hoyIso(), recurrente: true, pagado: false, avisos: '3,1,0', categoria: ui.pagosCat || '' };
+    const catActual = existente ? catDe(p) : (p.categoria || '');
     const av = String(p.avisos == null ? '3,1,0' : p.avisos).split(',');
     const dia = F.aFecha(p.fecha).getDate();
     const montoTxt = p.monto ? Number(p.monto).toLocaleString('es-CO').replace(/,/g, '.') : '';
@@ -569,6 +622,10 @@
       '<div class="monto-grande"><label class="lbl suave" for="p-monto">Monto</label>' +
       '<div class="monto-fila"><span class="moneda">$</span><input id="p-monto" name="monto" inputmode="numeric" autocomplete="off" required value="' + h(montoTxt) + '" placeholder="0"><span class="cop">COP</span></div></div>' +
       '<div class="campo-grupo"><label class="lbl" for="p-concepto">Concepto</label><input id="p-concepto" name="concepto" class="campo" required maxlength="120" value="' + h(p.concepto) + '" placeholder="Ej.: Arriendo apartamento"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="p-cat">Categoría</label><input id="p-cat" name="categoria" class="campo" list="lista-cats" maxlength="40" autocomplete="off" value="' + h(catActual) + '" placeholder="Elige una o escribe una nueva">' +
+      '<datalist id="lista-cats">' + categorias().map((x) => '<option value="' + h(x) + '">').join('') + '</datalist>' +
+      '<div class="chips">' + categorias().map((x) => '<button type="button" class="chip' + (x === catActual ? ' activo' : '') + '" data-accion="usar-cat" data-valor="' + h(x) + '">' + h(x) + '</button>').join('') + '</div>' +
+      '<p class="ayuda-campo">Si la dejas vacía queda en Otros.</p></div>' +
       '<div class="campo-grupo"><label class="lbl" for="p-fecha">Fecha de pago</label><input id="p-fecha" name="fecha" type="date" class="campo" required value="' + h(p.fecha) + '"></div>' +
       interruptor('p-rec', 'recurrente', !!p.recurrente, 'Se repite cada mes', 'El día ' + dia + ' de cada mes') +
       '<fieldset class="recordarme"><legend>Recordarme</legend>' + chk('3', '3 días antes') + chk('1', '1 día antes') + chk('0', 'El mismo día, 8:00 a. m.') + '</fieldset>' +
@@ -729,6 +786,8 @@
       case 'avisos': ui.verAvisos = !ui.verAvisos; render(); break;
       case 'filtro': ui.laboralFiltro = valor; render(); break;
       case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;
+      case 'filtro-cat': ui.pagosCat = valor || ''; render(); break;
+      case 'usar-cat': { const i = document.getElementById('p-cat'); i.value = valor; el.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('activo', c === el)); break; }
       case 'mes-pagos': { const d = new Date(ui.pagosMes.a, ui.pagosMes.m + Number(valor), 1); ui.pagosMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
       case 'mes-cal': { const d = new Date(ui.calMes.a, ui.calMes.m + Number(valor), 1); ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
       case 'cal-hoy': { const d = new Date(); ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; ui.calDia = F.hoyIso(); render(); break; }
@@ -839,6 +898,7 @@
       const p = Object.assign({}, previo || {}, {
         id: id || S.nuevoId(), concepto, monto, fecha, recurrente: !!fd.get('recurrente'),
         dia: F.aFecha(fecha).getDate(), avisos: fd.getAll('aviso').join(','), pagado,
+        categoria: normalizarCat(fd.get('categoria')),
         pagadoEl: pagado ? ((previo && previo.pagadoEl) || F.hoyIso()) : '',
       });
       if (!p.serie) p.serie = p.id;

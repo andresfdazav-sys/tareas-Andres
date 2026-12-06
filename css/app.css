@@ -434,3 +434,12 @@ body.sin-sesion .vista { padding-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Categorías de pagos */
+.monto .chip.cat { margin-left: 8px; vertical-align: 2px; font-weight: 500; }
+.por-cat { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.fila-cat { display: flex; flex-direction: column; gap: 6px; text-align: left; width: 100%; background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 12px 14px; cursor: pointer; }
+.fila-cat:hover { border-color: var(--primario); }
+.fila-cat-cab { display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 600; }
+.barra-cat { display: block; height: 6px; border-radius: 3px; background: var(--gris-chip); overflow: hidden; }
+.barra-cat span { display: block; height: 100%; border-radius: 3px; background: var(--primario); }
