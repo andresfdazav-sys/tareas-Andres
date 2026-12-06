@@ -683,6 +683,8 @@
     const valorCuota = pend.length ? pend[0].monto : (p0.monto || '');
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
     const primera = x ? p0.fecha : F.hoyIso();
+    const frec = p0.planFrecuencia || 'mensual';
+    const filasIniciales = l.map((c) => ({ fecha: c.fecha, pagada: !!c.pagado, fija: !!c.pagado }));
     const av = String(p0.avisos == null ? '3,1,0' : p0.avisos).split(',');
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
     const catActual = x ? catDe(p0) : (categorias().includes('Deudas') ? 'Deudas' : 'Otros');
@@ -703,11 +705,20 @@
         '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : deuda ? '¿Cuánto te prestaron? <span class="suave">(opcional)</span>' : 'Valor de la compra <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-cuota">Valor de cada cuota</label><input id="pl-cuota" name="valorCuota" class="campo destacado" required inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(valorCuota)) + '" placeholder="$ 0"></div>' +
       '</div>' +
-      '<div class="dos">' +
+      (prestamo ?       '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-n">Número de cuotas</label><input id="pl-n" name="cuotas" type="number" min="1" max="120" class="campo" required value="' + h(x ? x.cuotas : '') + '" placeholder="Ej.: 12"></div>' +
-        '<div class="campo-grupo"><label class="lbl" for="pl-pagadas">' + (prestamo ? 'Cuotas que ya te pagó' : 'Cuotas ya pagadas') + '</label><input id="pl-pagadas" name="pagadas" type="number" min="0" max="120" class="campo" value="' + (x ? x.pagadas : 0) + '"' + (x ? ' readonly aria-describedby="pl-pagadas-ayuda"' : '') + '>' + (x ? '<p class="ayuda-campo" id="pl-pagadas-ayuda">Se marcan en la lista de cuotas</p>' : '') + '</div>' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-frec">Cada cuánto</label><select id="pl-frec" name="frecuencia" class="campo select">' +
+          FRECUENCIAS.map(([v, t]) => '<option value="' + v + '"' + (v === frec ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
       '</div>' +
-      '<div class="campo-grupo"><label class="lbl" for="pl-fecha">' + (prestamo ? 'Fecha en que te paga la primera cuota' : 'Fecha límite de la primera cuota') + '</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(primera) + '"><p class="ayuda-campo">Las demás cuotas van el mismo día de cada mes.</p></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="pl-fecha">' + (prestamo ? 'Fecha en que te paga la primera cuota' : 'Fecha límite de la primera cuota') + '</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(primera) + '"></div>' +
+      '<fieldset class="campo-grupo fechas-cuotas"><legend class="lbl">Fechas de las cuotas</legend>' +
+        '<p class="ayuda-campo">Se llenan solas según la primera fecha y cada cuánto. Puedes cambiar cualquier fecha y marcar las que ' + (prestamo ? 'ya te pagó' : 'ya pagaste') + '.</p>' +
+        '<ol id="pl-filas" class="lista-cuotas editable">' + filasCuotas(filasIniciales, prestamo) + '</ol></fieldset>'
+      : '<div class="dos">' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-n">Número de cuotas</label><input id="pl-n" name="cuotas" type="number" min="1" max="120" class="campo" required value="' + h(x ? x.cuotas : '') + '" placeholder="Ej.: 12"></div>' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-pagadas">Cuotas ya pagadas</label><input id="pl-pagadas" name="pagadas" type="number" min="0" max="120" class="campo" value="' + (x ? x.pagadas : 0) + '"' + (x ? ' readonly aria-describedby="pl-pagadas-ayuda"' : '') + '>' + (x ? '<p class="ayuda-campo" id="pl-pagadas-ayuda">Se marcan en la lista de cuotas</p>' : '') + '</div>' +
+      '</div>' +
+      '<div class="campo-grupo"><label class="lbl" for="pl-fecha">Fecha límite de la primera cuota</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(primera) + '"><p class="ayuda-campo">Las demás cuotas van el mismo día de cada mes.</p></div>') +
       (prestamo ? '' : '<fieldset class="campo-grupo cats-elegir"><legend class="lbl">Categoría</legend><div class="chips">' +
         opcionesCat.map((c) => '<label class="chip-radio"><input type="radio" name="categoria" value="' + h(c) + '"' + (c === catActual ? ' checked' : '') + '><span>' + h(c) + '</span></label>').join('') + '</div></fieldset>') +
       '<fieldset class="recordarme"><legend>Recordarme</legend>' + chk('3', '3 días antes') + chk('1', '1 día antes') + chk('0', 'El mismo día, 8:00 a. m.') + '</fieldset>' +
@@ -716,6 +727,43 @@
       '<input type="hidden" name="id" value="' + h(id || '') + '"><input type="hidden" name="tipo" value="' + tipo + '">' +
       '</form></div>';
   }
+  const FRECUENCIAS = [['mensual', 'Cada mes'], ['quincenal', 'Cada 15 días'], ['semanal', 'Cada semana'], ['libre', 'Fechas a mi gusto']];
+  // Fecha de la cuota número i (desde 0) según la frecuencia.
+  function fechaCuota(primera, i, frec) {
+    if (frec === 'quincenal') return F.sumarDias(primera, 15 * i);
+    if (frec === 'semanal') return F.sumarDias(primera, 7 * i);
+    return F.sumarMeses(primera, i, F.aFecha(primera).getDate());
+  }
+  function filasCuotas(filas, prestamo) {
+    return filas.map((r, i) => '<li class="' + (r.fija ? 'hecha' : '') + '"><span class="num-cuota">' + (i + 1) + '</span>' +
+      '<label class="oculto" for="pl-f' + i + '">Fecha de la cuota ' + (i + 1) + '</label>' +
+      '<input id="pl-f' + i + '" name="f' + i + '" type="date" class="campo" required value="' + h(r.fecha) + '"' + (r.fija ? ' readonly' : '') + '>' +
+      '<label class="check chico"><input type="checkbox" name="pg' + i + '"' + (r.pagada ? ' checked' : '') + (r.fija ? ' disabled' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + (prestamo ? 'Recibida' : 'Pagada') + '</label></li>').join('');
+  }
+  // Vuelve a armar la lista de fechas cuando cambian el número de cuotas, la primera fecha o la frecuencia.
+  // Conserva las cuotas ya pagadas y, con "Fechas a mi gusto", las fechas que ya escribiste.
+  function rehacerFilasCuotas(cambio) {
+    const f = document.getElementById('form-plan');
+    const ol = document.getElementById('pl-filas');
+    if (!f || !ol) return;
+    const n = Math.min(120, Math.max(0, Math.floor(Number(f.elements.cuotas.value) || 0)));
+    const primera = f.elements.primera.value;
+    const frec = f.elements.frecuencia.value;
+    const actuales = Array.from(ol.children).map((li) => ({
+      fecha: li.querySelector('input[type=date]').value,
+      pagada: li.querySelector('input[type=checkbox]').checked,
+      fija: li.classList.contains('hecha'),
+    }));
+    const filas = [];
+    for (let i = 0; i < n; i++) {
+      const a = actuales[i];
+      if (a && (a.fija || (frec === 'libre' && a.fecha && cambio !== 'primera'))) { filas.push(a); continue; }
+      const base = frec === 'libre' ? (filas[i - 1] ? F.sumarMeses(filas[i - 1].fecha, 1) : primera) : (primera ? fechaCuota(primera, i, frec) : '');
+      filas.push({ fecha: i === 0 && primera ? primera : base, pagada: a ? a.pagada : false, fija: false });
+    }
+    ol.innerHTML = filasCuotas(filas, f.elements.tipo.value === 'prestamo');
+  }
+
   // Guarda la compra o el préstamo: crea las cuotas que faltan y actualiza las pendientes.
   function guardarPlan(f, fd, err) {
     const tipo = fd.get('tipo');
@@ -734,12 +782,17 @@
     if (!primera) { err.textContent = 'Elige la fecha de la primera cuota.'; f.primera.focus(); return false; }
     const id = fd.get('id') || S.nuevoId();
     const existentes = cuotasDe(id);
+    const fechas = [];
+    // Solo en los préstamos que hiciste se eligen las fechas; compras y préstamos que debes van cada mes.
+    for (let i = 0; i < n; i++) fechas.push((prestamo && fd.get('f' + i)) || fechaCuota(primera, i, prestamo ? fd.get('frecuencia') : 'mensual'));
     const pagadasYa = existentes.length ? existentes.filter((c) => c.pagado).length : Math.max(0, Math.min(n, Math.floor(Number(fd.get('pagadas')) || 0)));
+    const desorden = fechas.findIndex((x, i) => i > 0 && x < fechas[i - 1]);
+    if (desorden > 0) { err.textContent = 'La cuota ' + (desorden + 1) + ' tiene una fecha antes que la cuota ' + desorden + '.'; return false; }
     if (existentes.length && n < Math.max(0, ...existentes.filter((c) => c.pagado).map((c) => c.cuota))) {
       err.textContent = 'Ya hay cuotas pagadas por encima de ' + n + '.'; f.cuotas.focus(); return false;
     }
-    const dia = F.aFecha(primera).getDate();
     const comun = {
+      planFrecuencia: (prestamo && fd.get('frecuencia')) || 'mensual',
       plan: id, planNombre: nombre, contraparte, cuotas: n, planTotal: F.leerMonto(fd.get('total')) || 0,
       avisos: fd.getAll('aviso').join(','), recurrente: false,
       categoria: prestamo ? 'Préstamos' : String(fd.get('categoria') || 'Otros'),
@@ -748,10 +801,11 @@
     if (deuda) comun.planTipo = 'deuda';
     for (let i = 1; i <= n; i++) {
       const previa = existentes.find((c) => c.cuota === i);
-      const fecha = F.sumarMeses(primera, i - 1, dia);
+      const fecha = fechas[i - 1];
+      const dia = F.aFecha(fecha).getDate();
       const concepto = (prestamo ? 'Cobro a ' + contraparte : deuda && !/^Préstamo de /.test(nombre) ? 'Préstamo de ' + contraparte + ' (' + nombre + ')' : nombre) + ' · cuota ' + i + ' de ' + n;
       if (previa && previa.pagado) { S.upsert('pago', Object.assign({}, previa, comun, { concepto })); continue; }
-      const yaPagada = !previa && i <= pagadasYa;
+      const yaPagada = prestamo ? !!fd.get('pg' + (i - 1)) : (!previa && i <= pagadasYa);
       S.upsert('pago', Object.assign({}, previa || {}, comun, {
         id: previa ? previa.id : id + '-' + i, cuota: i, concepto, fecha, dia, monto: valor,
         pagado: yaPagada, pagadoEl: yaPagada ? fecha : '',
@@ -1265,6 +1319,8 @@
     }
     if (t.id === 't-entrega') document.getElementById('t-entrega-ayuda').textContent = textoEnDias(t.value);
     if (t.id === 'p-var') mostrarPreguntaValor();
+    if (t.id === 'pl-n' || t.id === 'pl-frec') rehacerFilasCuotas();
+    if (t.id === 'pl-fecha') rehacerFilasCuotas('primera');
     if (t.id === 'p-fecha' && t.value) document.getElementById('p-rec-ayuda').textContent = 'El día ' + F.aFecha(t.value).getDate() + ' de cada mes';
     if (t.id === 'importar' && t.files && t.files[0]) importar(t.files[0]);
     if (t.dataset && t.dataset.sub && borrador) {
