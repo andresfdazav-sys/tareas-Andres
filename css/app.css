@@ -488,3 +488,22 @@ body.sin-sesion .vista { padding-bottom: 0; }
 .dia .num { position: relative; }
 .marca-q { position: absolute; top: -4px; right: -6px; font-size: 10px; font-weight: 700; color: var(--ok); }
 .quincena-ev { background: var(--ok-fondo); border-color: transparent; }
+
+/* Cuotas y préstamos */
+.enlace-cuotas { display: flex; align-items: center; gap: 10px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 12px 14px; color: var(--texto); text-decoration: none; }
+.enlace-cuotas strong { display: block; font-size: 14px; }
+.enlace-cuotas .meta { font-size: 12px; color: var(--suave); }
+.fila-plan { display: flex; flex-direction: column; gap: 6px; text-align: left; width: 100%; background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 12px 14px; cursor: pointer; }
+.fila-plan:hover { border-color: var(--primario); }
+.fila-plan .meta { font-size: 12px; color: var(--suave); }
+.terminadas summary { cursor: pointer; font-size: 13px; color: var(--suave); margin: 10px 0 8px; }
+.lista-cuotas { list-style: none; margin: 14px 0 0; padding: 0; border: 1px solid var(--borde); border-radius: 16px; background: var(--superficie); }
+.lista-cuotas li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.lista-cuotas li + li { border-top: 1px solid var(--borde); }
+.lista-cuotas .crece { display: flex; flex-direction: column; }
+.lista-cuotas .meta { font-size: 12px; color: var(--suave); }
+.lista-cuotas li.u-urgente .meta { color: var(--urgente-texto); }
+.num-cuota { width: 28px; height: 28px; border-radius: 14px; background: var(--gris-chip); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+.lista-cuotas li.hecha .num-cuota { background: var(--ok-fondo); color: var(--ok); }
+.lista-cuotas li.hecha strong { color: var(--suave); }
+.tarjeta.cobro .btn-pagado { background: var(--primario); }
