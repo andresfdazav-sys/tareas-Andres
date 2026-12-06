@@ -33,7 +33,7 @@ var CONFIG = {
 
 var COLUMNAS = {
   tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'actualizado', 'subtareas', 'seguimientos'],
-  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria', 'fechaCargo', 'diaCargo', 'variable', 'montoBase', 'tipo', 'plan', 'planNombre', 'contraparte', 'cuota', 'cuotas', 'planTotal', 'planTipo'],
+  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria', 'fechaCargo', 'diaCargo', 'variable', 'montoBase', 'tipo', 'plan', 'planNombre', 'contraparte', 'cuota', 'cuotas', 'planTotal', 'planTipo', 'paraPersona', 'vinculo'],
 };
 var HOJAS = { tarea: 'Tareas', pago: 'Pagos' };
 var COLECCIONES = { tarea: 'tareas', pago: 'pagos' };
