@@ -443,3 +443,19 @@ body.sin-sesion .vista { padding-bottom: 0; }
 .fila-cat-cab { display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 600; }
 .barra-cat { display: block; height: 6px; border-radius: 3px; background: var(--gris-chip); overflow: hidden; }
 .barra-cat span { display: block; height: 100%; border-radius: 3px; background: var(--primario); }
+.cats-elegir { border: 0; padding: 0; margin: 0; min-width: 0; }
+.cats-elegir legend { padding: 0; margin-bottom: 8px; }
+.chip-radio { position: relative; cursor: pointer; }
+.chip-radio input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.chip-radio span { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--borde-campo); background: var(--superficie); font-size: 14px; font-weight: 500; color: var(--texto-2); }
+.chip-radio input:checked + span { background: var(--texto); border-color: var(--texto); color: #FFFFFF; font-weight: 600; }
+.chip-radio input:focus-visible + span { outline: 3px solid #8FB0FF; outline-offset: 2px; }
+.ayuda-campo a { color: var(--primario); }
+.lista-cats-aj { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fila-cat-aj { display: flex; align-items: center; gap: 4px; }
+.fila-cat-aj .campo { flex: 1; min-width: 0; }
+.fila-cat-aj > .meta { white-space: nowrap; margin: 0 6px; font-size: 12px; color: var(--suave); }
+.fila-cat-aj.fija { padding: 10px 14px; border: 1px dashed var(--borde-campo); border-radius: 12px; font-weight: 500; }
+.btn-icono.plano:disabled { opacity: 0.3; }
+.agregar-cat { display: flex; gap: 8px; margin-top: 10px; }
+.agregar-cat .campo { flex: 1; min-width: 0; }
