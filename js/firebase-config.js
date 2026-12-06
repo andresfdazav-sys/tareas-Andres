@@ -14,12 +14,13 @@
 // ============================================================================
 
 const firebaseConfig = {
-  apiKey: "PEGA_AQUI",
-  authDomain: "PEGA_AQUI",
-  projectId: "PEGA_AQUI",
-  storageBucket: "PEGA_AQUI",
-  messagingSenderId: "PEGA_AQUI",
-  appId: "PEGA_AQUI"
+  apiKey: "AIzaSyC0T40UH4sRU0H6s-vEHeRanbhxdkNbosk",
+  authDomain: "tareas-andres-9262d.firebaseapp.com",
+  projectId: "tareas-andres-9262d",
+  storageBucket: "tareas-andres-9262d.firebasestorage.app",
+  messagingSenderId: "272563414799",
+  appId: "1:272563414799:web:b687e7003fa522f33cc07a",
+  measurementId: "G-22BTDL7E0Z"
 };
 
 window.FIREBASE_CONFIG = firebaseConfig;
