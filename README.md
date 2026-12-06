@@ -4,8 +4,10 @@ App personal para organizar **tareas laborales** y **pagos del mes** (Colombia, 
 por correo 3 días antes, 1 día antes y el mismo día.
 
 - **App web instalable (PWA)** en HTML, CSS y JavaScript, sin dependencias. Se publica con GitHub Pages.
-- **Google Apps Script + Google Sheets** guarda los datos (el celular y el PC ven lo mismo) y envía
-  el correo diario con Gmail. Opcionalmente crea eventos en Google Calendar.
+- **Firebase (plan gratuito):** entras con tu cuenta de Google y **Firestore** guarda los datos y los
+  sincroniza al instante entre el celular, la tablet y el PC. Funciona sin conexión.
+- **Google Apps Script** lee Firestore cada mañana y envía el correo de avisos (8 a. m. Bogotá);
+  además copia los datos a una Hoja de Google como respaldo. Opcionalmente crea eventos en Google Calendar.
 
 👉 **Para ponerla a funcionar, sigue la [guía paso a paso](GUIA.md).**
 
@@ -25,12 +27,14 @@ Colores: rojo = vencido u hoy, naranja = 1 a 3 días, azul = con tiempo, verde =
 ```
 index.html            Página de la app
 css/app.css           Estilos
+js/firebase-config.js Datos del proyecto de Firebase (se pegan una vez)
 js/fechas.js          Fechas, dinero y urgencia
-js/store.js           Datos locales y sincronización con Apps Script
+js/store.js           Inicio de sesión con Google, Firestore y paso de datos locales
 js/app.js             Pantallas y acciones
 sw.js                 Funciona sin conexión
 manifest.webmanifest  Datos para instalarla
-apps-script/Code.gs   Servidor en Google (API, correo diario, Calendar)
+firestore.rules       Reglas de seguridad: cada cuenta solo ve sus datos
+apps-script/Code.gs   Correo diario leyendo Firestore, copia en la Hoja y Calendar
 pruebas/              Pruebas de la lógica de avisos (node pruebas/avisos.test.js)
 ```
 
@@ -40,5 +44,6 @@ pruebas/              Pruebas de la lógica de avisos (node pruebas/avisos.test.
 python3 -m http.server 8000
 ```
 
-y abre http://localhost:8000. Sin URL en Ajustes la app funciona en **modo local** (los datos
-quedan solo en ese navegador).
+y abre http://localhost:8000. Mientras `js/firebase-config.js` diga `PEGA_AQUI`, la app funciona en
+**modo local** (los datos quedan solo en ese navegador). Con Firebase configurado también se puede
+entrar desde `localhost` (Firebase lo autoriza de entrada).

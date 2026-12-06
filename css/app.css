@@ -322,6 +322,26 @@ legend.lbl { margin-bottom: 6px; }
 .sg-cuerpo { font-size: 14px; margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- escritorio ---------- */
+/* ---------- entrada con Google y cuenta ---------- */
+body.sin-sesion .barra-pestanas, body.sin-sesion .barra-lateral { display: none; }
+body.sin-sesion .app { display: block; }
+body.sin-sesion .vista { padding-bottom: 0; }
+.entrada { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.entrada-caja {
+  width: 100%; max-width: 400px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 20px;
+  padding: 32px 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
+}
+.entrada-logo { border-radius: 18px; }
+.entrada h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+.entrada .sub { margin-bottom: 8px; }
+.entrada .btn-google { width: 100%; flex: none; gap: 10px; background: var(--superficie); color: var(--texto); border: 1px solid var(--borde-campo); }
+.entrada .btn-google:hover { background: var(--fondo); color: var(--texto); }
+.entrada-nota { font-size: 13px; }
+.cuenta { display: flex; align-items: center; gap: 12px; background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); padding: 12px 14px; }
+.cuenta-foto { width: 44px; height: 44px; border-radius: 22px; object-fit: cover; flex-shrink: 0; }
+.cuenta-foto.inicial { display: flex; align-items: center; justify-content: center; background: var(--primario-claro); color: var(--primario); font-weight: 700; font-size: 18px; }
+.cuenta-nombre { font-weight: 600; }
+
 @media (min-width: 900px) {
   .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); }
   .barra-pestanas, .fab { display: none; }

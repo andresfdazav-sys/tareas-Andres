@@ -1,9 +1,19 @@
-// Datos de la app: se guardan en el teléfono/PC (localStorage) y se
-// sincronizan con la Hoja de Google a través del Apps Script.
+// Datos de la app.
+//
+// Con Firebase configurado (js/firebase-config.js), los datos viven en tu cuenta:
+// entras con Google y Firestore los sincroniza al instante entre el celular, la tablet
+// y el PC. También funciona sin conexión: los cambios se guardan en el dispositivo y
+// se envían solos al volver la señal.
+//
+// Sin Firebase configurado, la app funciona en "modo local" (solo en este navegador).
 (function () {
   'use strict';
 
-  const LS = { datos: 'mt.datos', cola: 'mt.cola', cfg: 'mt.cfg', sync: 'mt.ultimoSync' };
+  // Versión de Firebase que se carga desde el sitio oficial de Google (gstatic).
+  const SDK = 'https://www.gstatic.com/firebasejs/13.2.0/';
+
+  const LS = { datos: 'mt.datos', cola: 'mt.cola', cfg: 'mt.cfg', migrado: 'mt.migrado.' };
+  const COLECCION = { tarea: 'tareas', pago: 'pagos' };
 
   function leer(clave, porDefecto) {
     try {
@@ -16,114 +26,100 @@
   function escribir(clave, valor) {
     try { localStorage.setItem(clave, JSON.stringify(valor)); } catch (e) { /* sin espacio o bloqueado */ }
   }
+  function datosLocales() {
+    const d = leer(LS.datos, null) || {};
+    return { tareas: Array.isArray(d.tareas) ? d.tareas : [], pagos: Array.isArray(d.pagos) ? d.pagos : [] };
+  }
+
+  const cfgFb = window.FIREBASE_CONFIG;
+  const configurado = !!(cfgFb && cfgFb.apiKey && cfgFb.projectId && !/PEGA/i.test(String(cfgFb.apiKey)));
 
   const estado = {
-    datos: leer(LS.datos, { tareas: [], pagos: [] }),
-    cola: leer(LS.cola, []),
-    cfg: Object.assign({ apiUrl: '', token: '', nombre: '' }, leer(LS.cfg, {})),
-    ultimoSync: leer(LS.sync, null),
-    sincronizando: false,
+    // 'local' = sin Firebase · 'cargando' = revisando la sesión · 'fuera' = falta entrar · 'dentro' = con cuenta
+    sesion: configurado ? 'cargando' : 'local',
+    datos: configurado ? { tareas: [], pagos: [] } : datosLocales(),
+    cfg: Object.assign({ nombre: '' }, leer(LS.cfg, {})),
+    usuario: null,
+    cargado: !configurado, // ya llegaron los datos de la cuenta
+    pendientes: false, // hay cambios guardados en el dispositivo que aún no llegan a la nube
+    sinConexion: typeof navigator !== 'undefined' && navigator.onLine === false,
+    ultimoSync: null,
     error: null,
+    entrando: false,
   };
-  if (!Array.isArray(estado.datos.tareas)) estado.datos.tareas = [];
-  if (!Array.isArray(estado.datos.pagos)) estado.datos.pagos = [];
 
   const oyentes = new Set();
+  const oyentesMensaje = new Set();
   function avisar() { oyentes.forEach((fn) => fn()); }
-
-  function guardarLocal() {
-    escribir(LS.datos, estado.datos);
-    escribir(LS.cola, estado.cola);
-  }
+  function mensaje(texto) { oyentesMensaje.forEach((fn) => fn(texto)); }
 
   function nuevoId() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   }
-
   function lista(tipo) { return tipo === 'tarea' ? estado.datos.tareas : estado.datos.pagos; }
+  // Firestore no acepta valores "undefined": los quitamos con una copia JSON.
+  function limpio(item) { return JSON.parse(JSON.stringify(item)); }
+
+  // ---------------------------------------------------------------------------
+  // Cambios hechos en la app
+  // ---------------------------------------------------------------------------
 
   function upsert(tipo, item) {
     item.actualizado = new Date().toISOString();
     const arr = lista(tipo);
     const i = arr.findIndex((x) => x.id === item.id);
     if (i >= 0) arr[i] = item; else arr.push(item);
-    encolar({ action: 'upsert', tipo, item });
+    if (nube.uid) {
+      const { doc, setDoc } = nube.fs;
+      setDoc(doc(nube.db, 'usuarios', nube.uid, COLECCION[tipo], String(item.id)), limpio(item)).catch(errorEscritura);
+    } else {
+      escribir(LS.datos, estado.datos);
+    }
+    avisar();
   }
 
   function eliminar(tipo, id) {
     const arr = lista(tipo);
     const i = arr.findIndex((x) => x.id === id);
     if (i >= 0) arr.splice(i, 1);
-    encolar({ action: 'delete', tipo, id });
-  }
-
-  function encolar(op) {
-    // Si ya hay una operación pendiente para el mismo elemento, la reemplazamos.
-    const id = op.item ? op.item.id : op.id;
-    estado.cola = estado.cola.filter((o) => !(o.tipo === op.tipo && (o.item ? o.item.id : o.id) === id));
-    estado.cola.push(op);
-    guardarLocal();
-    avisar();
-    programarSync();
-  }
-
-  let temporizador = null;
-  function programarSync() {
-    clearTimeout(temporizador);
-    temporizador = setTimeout(sincronizar, 800);
-  }
-
-  function conectado() { return !!(estado.cfg.apiUrl && estado.cfg.token); }
-
-  async function llamarApi(cuerpo, cfg) {
-    const c = cfg || estado.cfg;
-    // text/plain evita la verificación CORS previa, que Apps Script no admite.
-    const r = await fetch(c.apiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(Object.assign({ token: c.token }, cuerpo)),
-      redirect: 'follow',
-    });
-    if (!r.ok) throw new Error('El servidor respondió ' + r.status);
-    let j;
-    try { j = await r.json(); } catch (e) {
-      throw new Error('Respuesta inesperada. Revisa que la URL termine en /exec y que el acceso sea "Cualquier persona".');
+    if (nube.uid) {
+      const { doc, deleteDoc } = nube.fs;
+      deleteDoc(doc(nube.db, 'usuarios', nube.uid, COLECCION[tipo], String(id))).catch(errorEscritura);
+    } else {
+      escribir(LS.datos, estado.datos);
     }
-    if (!j.ok) throw new Error(j.error || 'Error desconocido');
-    return j;
+    avisar();
   }
 
-  async function sincronizar() {
-    if (!conectado() || estado.sincronizando) return;
-    if (!navigator.onLine) { estado.error = 'Sin conexión. Los cambios se guardan y se envían al volver.'; avisar(); return; }
-    estado.sincronizando = true;
+  function errorEscritura(e) {
+    estado.error = e && e.code === 'permission-denied'
+      ? 'Firebase no dejó guardar el cambio. Revisa las reglas de Firestore (paso 4 de la guía).'
+      : 'No se pudo guardar en la nube: ' + (e && e.message ? e.message : e);
     avisar();
-    const enviadas = estado.cola.slice();
-    try {
-      const j = await llamarApi({ action: 'sync', ops: enviadas });
-      // Quitamos de la cola solo lo que se envió (pudo llegar algo nuevo mientras tanto).
-      estado.cola = estado.cola.filter((o) => !enviadas.includes(o));
-      const pendientes = new Set(estado.cola.map((o) => o.tipo + ':' + (o.item ? o.item.id : o.id)));
-      const fusionar = (tipo, remotos, locales) => {
-        const conservar = locales.filter((x) => pendientes.has(tipo + ':' + x.id));
-        const ids = new Set(conservar.map((x) => x.id));
-        const borrados = new Set(estado.cola.filter((o) => o.action === 'delete' && o.tipo === tipo).map((o) => o.id));
-        return conservar.concat(remotos.filter((x) => !ids.has(x.id) && !borrados.has(x.id)));
-      };
-      estado.datos = {
-        tareas: fusionar('tarea', j.tareas || [], estado.datos.tareas),
-        pagos: fusionar('pago', j.pagos || [], estado.datos.pagos),
-      };
-      estado.ultimoSync = new Date().toISOString();
-      escribir(LS.sync, estado.ultimoSync);
-      estado.error = null;
-      guardarLocal();
-    } catch (e) {
-      estado.error = 'No se pudo sincronizar: ' + e.message;
-    } finally {
-      estado.sincronizando = false;
+  }
+
+  // Restaurar una copia (archivo .json descargado desde Ajustes).
+  async function reemplazarTodo(datos) {
+    const tareas = (datos.tareas || []).filter((x) => x && x.id);
+    const pagos = (datos.pagos || []).filter((x) => x && x.id);
+    if (!nube.uid) {
+      estado.datos = { tareas, pagos };
+      escribir(LS.datos, estado.datos);
       avisar();
-      if (estado.cola.length && !estado.error) programarSync();
+      return;
+    }
+    await escribirLote(tareas.map((x) => ['tarea', x]).concat(pagos.map((x) => ['pago', x])));
+  }
+
+  async function escribirLote(pares) {
+    const { doc, writeBatch } = nube.fs;
+    // Firestore admite hasta 500 escrituras por lote.
+    for (let i = 0; i < pares.length; i += 400) {
+      const lote = writeBatch(nube.db);
+      pares.slice(i, i + 400).forEach(([tipo, item]) => {
+        lote.set(doc(nube.db, 'usuarios', nube.uid, COLECCION[tipo], String(item.id)), limpio(item));
+      });
+      await lote.commit();
     }
   }
 
@@ -133,21 +129,237 @@
     avisar();
   }
 
-  async function probarConexion(cfg) {
-    const j = await llamarApi({ action: 'ping' }, cfg);
-    return j;
+  // ---------------------------------------------------------------------------
+  // Firebase: sesión con Google y sincronización en tiempo real
+  // ---------------------------------------------------------------------------
+
+  const nube = { auth: null, db: null, fs: null, au: null, uid: null, cancelar: [], instantaneas: {} };
+
+  async function iniciarNube() {
+    let appM, authM, fsM;
+    try {
+      [appM, authM, fsM] = await Promise.all([
+        import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js'),
+      ]);
+    } catch (e) {
+      estado.sesion = 'fuera';
+      estado.error = 'No se pudo cargar Firebase. Revisa tu conexión a internet y vuelve a abrir la app.';
+      avisar();
+      return;
+    }
+    const app = appM.initializeApp(cfgFb);
+    const auth = authM.getAuth(app);
+    auth.languageCode = 'es';
+    let db;
+    try {
+      // Guarda los datos en el dispositivo para abrir la app y editar sin conexión.
+      db = fsM.initializeFirestore(app, { localCache: fsM.persistentLocalCache({ tabManager: fsM.persistentMultipleTabManager() }) });
+    } catch (e) {
+      db = fsM.getFirestore(app);
+    }
+    if (cfgFb.emulador) { // solo para pruebas en el PC
+      authM.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+      fsM.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    }
+    Object.assign(nube, { auth, db, fs: fsM, au: authM });
+
+    authM.getRedirectResult(auth).catch((e) => { estado.error = textoErrorEntrada(e); avisar(); });
+    authM.onAuthStateChanged(auth, (u) => {
+      nube.cancelar.forEach((fn) => fn());
+      nube.cancelar = [];
+      nube.instantaneas = {};
+      if (!u) {
+        nube.uid = null;
+        Object.assign(estado, { sesion: 'fuera', usuario: null, datos: { tareas: [], pagos: [] }, cargado: false, pendientes: false });
+        avisar();
+        return;
+      }
+      nube.uid = u.uid;
+      Object.assign(estado, {
+        sesion: 'dentro', error: null, cargado: false,
+        usuario: { uid: u.uid, correo: u.email || '', nombre: u.displayName || '', foto: u.photoURL || '' },
+      });
+      // El documento del usuario guarda su correo: el aviso diario lo usa para saber a quién escribir.
+      fsM.setDoc(fsM.doc(db, 'usuarios', u.uid), { correo: u.email || '', nombre: u.displayName || '', ultimaEntrada: new Date().toISOString() }, { merge: true })
+        .catch(errorEscritura);
+      escuchar('tarea');
+      escuchar('pago');
+      avisar();
+      migrarLocal(false);
+    });
   }
 
-  window.addEventListener('online', () => { estado.error = null; sincronizar(); });
+  function escuchar(tipo) {
+    const { collection, onSnapshot } = nube.fs;
+    const uid = nube.uid;
+    const cancelar = onSnapshot(collection(nube.db, 'usuarios', uid, COLECCION[tipo]), { includeMetadataChanges: true }, (snap) => {
+      if (nube.uid !== uid) return;
+      const items = snap.docs.map((d) => Object.assign({}, d.data(), { id: d.id }));
+      if (tipo === 'tarea') estado.datos.tareas = items; else estado.datos.pagos = items;
+      nube.instantaneas[tipo] = { pendientes: snap.metadata.hasPendingWrites, cache: snap.metadata.fromCache };
+      const ins = Object.values(nube.instantaneas);
+      estado.cargado = ins.length === 2;
+      estado.pendientes = ins.some((x) => x.pendientes);
+      estado.sinConexion = navigator.onLine === false || ins.some((x) => x.cache);
+      if (estado.cargado && !estado.pendientes && !estado.sinConexion) estado.ultimoSync = new Date().toISOString();
+      avisar();
+      if (estado.cargado && !estado.sinConexion) revisarMigracionPendiente();
+    }, (e) => {
+      estado.error = e && e.code === 'permission-denied'
+        ? 'Firebase no deja leer tus datos. Revisa las reglas de Firestore (paso 4 de la guía).'
+        : 'Error al leer tus datos: ' + (e && e.message ? e.message : e);
+      avisar();
+    });
+    nube.cancelar.push(cancelar);
+  }
+
+  function textoErrorEntrada(e) {
+    const c = (e && e.code) || '';
+    if (c === 'auth/unauthorized-domain') return 'Este sitio aún no está autorizado en Firebase. Agrega el dominio en Authentication ▸ Configuración ▸ Dominios autorizados (paso 3 de la guía).';
+    if (c === 'auth/operation-not-allowed') return 'Falta activar «Google» como método de acceso en Firebase (paso 3 de la guía).';
+    if (c === 'auth/network-request-failed') return 'Sin conexión a internet. Conéctate para entrar la primera vez.';
+    if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') return null;
+    return 'No se pudo entrar: ' + (e && e.message ? e.message : e);
+  }
+
+  async function entrar() {
+    if (!nube.auth) return;
+    const { GoogleAuthProvider, signInWithPopup, signInWithRedirect } = nube.au;
+    const proveedor = new GoogleAuthProvider();
+    proveedor.setCustomParameters({ prompt: 'select_account' });
+    estado.entrando = true;
+    estado.error = null;
+    avisar();
+    try {
+      await signInWithPopup(nube.auth, proveedor);
+    } catch (e) {
+      const c = (e && e.code) || '';
+      if (c === 'auth/popup-blocked' || c === 'auth/operation-not-supported-in-this-environment') {
+        await signInWithRedirect(nube.auth, proveedor);
+        return;
+      }
+      estado.error = textoErrorEntrada(e);
+    } finally {
+      estado.entrando = false;
+      avisar();
+    }
+  }
+
+  async function salir() {
+    if (nube.auth) await nube.au.signOut(nube.auth);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pasar a la cuenta los datos que estaban guardados solo en este dispositivo
+  // (modo local o la conexión anterior con la Hoja de Google).
+  // ---------------------------------------------------------------------------
+
+  let migracion = null; // { forzar } mientras espera a tener conexión
+  let migrando = false;
+
+  function hayDatosLocales() {
+    const d = datosLocales();
+    return d.tareas.length + d.pagos.length;
+  }
+
+  function migrarLocal(forzar) {
+    if (!nube.uid) return Promise.resolve();
+    if (!forzar && leer(LS.migrado + nube.uid, false)) return Promise.resolve();
+    if (!forzar && !hayDatosLocales() && !(leer(LS.cfg, {}).apiUrl)) {
+      escribir(LS.migrado + nube.uid, true);
+      return Promise.resolve();
+    }
+    migracion = { forzar };
+    return revisarMigracionPendiente();
+  }
+
+  // Se migra cuando ya llegaron los datos de la nube (con conexión), para comparar.
+  async function revisarMigracionPendiente() {
+    if (!migracion || migrando || !estado.cargado || estado.sinConexion || !nube.uid) return;
+    migrando = true;
+    const uid = nube.uid;
+    try {
+      const locales = await reunirDatosAntiguos();
+      const pares = [];
+      ['tarea', 'pago'].forEach((tipo) => {
+        const remotos = new Map(lista(tipo).map((x) => [String(x.id), x]));
+        (tipo === 'tarea' ? locales.tareas : locales.pagos).forEach((item) => {
+          if (!item || !item.id) return;
+          const r = remotos.get(String(item.id));
+          // Solo sube lo que no está en la cuenta o lo que es más reciente.
+          if (!r || String(item.actualizado || '') > String(r.actualizado || '')) pares.push([tipo, item]);
+        });
+      });
+      if (pares.length) await escribirLote(pares);
+      escribir(LS.migrado + uid, true);
+      const forzada = migracion.forzar;
+      migracion = null;
+      const nT = pares.filter((p) => p[0] === 'tarea').length;
+      const nP = pares.length - nT;
+      if (pares.length) {
+        const partes = [];
+        if (nT) partes.push(nT + (nT === 1 ? ' tarea' : ' tareas'));
+        if (nP) partes.push(nP + (nP === 1 ? ' pago' : ' pagos'));
+        mensaje('Listo: pasamos a tu cuenta ' + partes.join(' y ') + ' de este dispositivo');
+      } else if (forzada) {
+        mensaje('Todo lo de este dispositivo ya estaba en tu cuenta');
+      }
+    } catch (e) {
+      estado.error = 'No se pudieron pasar los datos de este dispositivo: ' + (e && e.message ? e.message : e) + '. Se intentará de nuevo.';
+      avisar();
+    } finally {
+      migrando = false;
+    }
+  }
+
+  // Datos guardados en este navegador + lo último de la Hoja de Google si estaba conectada antes.
+  async function reunirDatosAntiguos() {
+    const d = datosLocales();
+    const cola = leer(LS.cola, []);
+    const cfg = leer(LS.cfg, {});
+    if (!cfg.apiUrl || !cfg.token) return d;
+    try {
+      const control = new AbortController();
+      const t = setTimeout(() => control.abort(), 15000);
+      const r = await fetch(cfg.apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ token: cfg.token, action: 'sync', ops: Array.isArray(cola) ? cola : [] }),
+        redirect: 'follow',
+        signal: control.signal,
+      });
+      clearTimeout(t);
+      const j = await r.json();
+      if (!j.ok) return d;
+      const unir = (remotos, locales) => {
+        const m = new Map();
+        (remotos || []).concat(locales).forEach((x) => {
+          if (!x || !x.id) return;
+          const p = m.get(String(x.id));
+          if (!p || String(x.actualizado || '') >= String(p.actualizado || '')) m.set(String(x.id), x);
+        });
+        return Array.from(m.values());
+      };
+      return { tareas: unir(j.tareas, d.tareas), pagos: unir(j.pagos, d.pagos) };
+    } catch (e) {
+      return d; // la Hoja ya no responde: usamos lo guardado en el dispositivo
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+
+  window.addEventListener('online', () => { estado.sinConexion = false; estado.error = null; avisar(); });
+  window.addEventListener('offline', () => { estado.sinConexion = true; avisar(); });
 
   window.Store = {
-    estado, upsert, eliminar, sincronizar, guardarCfg, probarConexion, conectado, nuevoId,
+    estado, upsert, eliminar, guardarCfg, nuevoId, reemplazarTodo, entrar, salir,
+    configurado: () => configurado,
+    conectado: () => !!nube.uid,
+    datosEnDispositivo: hayDatosLocales,
+    pasarDatosDelDispositivo: () => migrarLocal(true),
     alCambiar(fn) { oyentes.add(fn); return () => oyentes.delete(fn); },
-    reemplazarTodo(datos) {
-      estado.datos = { tareas: datos.tareas || [], pagos: datos.pagos || [] };
-      estado.datos.tareas.forEach((t) => estado.cola.push({ action: 'upsert', tipo: 'tarea', item: t }));
-      estado.datos.pagos.forEach((p) => estado.cola.push({ action: 'upsert', tipo: 'pago', item: p }));
-      guardarLocal(); avisar(); programarSync();
-    },
+    alMensaje(fn) { oyentesMensaje.add(fn); return () => oyentesMensaje.delete(fn); },
   };
+
+  if (configurado) iniciarNube();
 })();
