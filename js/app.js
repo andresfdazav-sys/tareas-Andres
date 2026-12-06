@@ -116,10 +116,12 @@
   }
 
   // ---------- acciones de datos ----------
-  function marcarPagado(id) {
-    const p = pagos().find((x) => x.id === id);
-    if (!p) return;
-    const antes = Object.assign({}, p);
+  function marcarPagado(id, montoReal) {
+    const p0 = pagos().find((x) => x.id === id);
+    if (!p0) return;
+    const antes = Object.assign({}, p0);
+    // En los pagos de valor variable se guarda lo que realmente se pagó.
+    const p = montoReal ? Object.assign({}, p0, { monto: montoReal }) : p0;
     const actualizado = Object.assign({}, p, { pagado: true, pagadoEl: F.hoyIso() });
     S.upsert('pago', actualizado);
     let siguiente = null;
@@ -129,10 +131,15 @@
       const yaExiste = pagos().some((x) => (x.serie || x.id) === serie && x.fecha.slice(0, 7) === fecha.slice(0, 7));
       if (!yaExiste) {
         siguiente = {
-          id: serie + '-' + fecha.slice(0, 7), serie, concepto: p.concepto, monto: p.monto, fecha,
+          id: serie + '-' + fecha.slice(0, 7), serie, concepto: p.concepto, monto: montoSiguiente(p), fecha,
           dia: p.dia || F.aFecha(p.fecha).getDate(), recurrente: true, pagado: false, pagadoEl: '',
-          avisos: p.avisos || '3,1,0', categoria: catDe(p),
+          avisos: p.avisos || '3,1,0', categoria: catDe(p), variable: !!p.variable,
         };
+        if (p.montoBase) siguiente.montoBase = p.montoBase;
+        if (p.fechaCargo) {
+          siguiente.diaCargo = p.diaCargo || F.aFecha(p.fechaCargo).getDate();
+          siguiente.fechaCargo = F.sumarMeses(p.fechaCargo, 1, siguiente.diaCargo);
+        }
         S.upsert('pago', siguiente);
       }
     }
@@ -140,6 +147,42 @@
       texto: 'Deshacer',
       fn: () => { S.upsert('pago', antes); if (siguiente) S.eliminar('pago', siguiente.id); },
     });
+  }
+
+  // Valor del pago del mes siguiente: en los variables, lo último que se pagó (como estimado);
+  // en los fijos, el valor fijo (montoBase), aunque este mes se haya pagado distinto.
+  function montoSiguiente(p) {
+    if (p.variable) return p.monto;
+    return Number(p.montoBase) || p.monto;
+  }
+
+  // Ventana para escribir el valor real de un pago variable antes de marcarlo pagado.
+  function pedirValorReal(p) {
+    let dlg = document.getElementById('dlg-valor');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'dlg-valor';
+      dlg.className = 'dialogo';
+      document.body.appendChild(dlg);
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    }
+    const txt = Number(p.monto).toLocaleString('es-CO').replace(/,/g, '.');
+    dlg.innerHTML = '<form method="dialog" class="formulario">' +
+      '<h2>¿Cuánto pagaste?</h2><p class="ayuda">' + h(p.concepto) + ' · el estimado era ' + F.dinero(p.monto) + '</p>' +
+      '<div class="monto-fila"><span class="moneda">$</span><input id="dlg-monto" inputmode="numeric" autocomplete="off" value="' + h(txt) + '" aria-label="Valor pagado"><span class="cop">COP</span></div>' +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form"><button type="button" class="btn secundario" value="cancelar">Cancelar</button><button type="submit" class="btn">Marcar pagado</button></div></form>';
+    const inp = dlg.querySelector('#dlg-monto');
+    inp.addEventListener('input', () => { const n = F.leerMonto(inp.value); inp.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : ''; });
+    dlg.querySelector('button[value=cancelar]').onclick = () => dlg.close();
+    dlg.querySelector('form').onsubmit = (e) => {
+      const n = F.leerMonto(inp.value);
+      if (!n) { e.preventDefault(); dlg.querySelector('.error-form').textContent = 'Escribe el valor que pagaste.'; inp.focus(); return; }
+      dlg.close();
+      marcarPagado(p.id, n);
+    };
+    dlg.showModal();
+    inp.select();
   }
 
   function cambiarEstadoTarea(id, estado) {
@@ -214,13 +257,14 @@
     else if (d === 1) cuando = 'Mañana · ' + cuando;
     else if (d < 0) cuando = 'Vencido · ' + cuando;
     if (p.recurrente) cuando += ' · Mensual';
+    if (p.fechaCargo) cuando += ' · cargo ' + F.corta(p.fechaCargo);
     return '<article class="tarjeta u-' + u + '">' +
       '<span class="barra" aria-hidden="true"></span>' +
       '<div class="cuerpo fila">' +
         '<div class="crece">' +
           '<button type="button" class="titulo" data-accion="editar-pago" data-id="' + h(p.id) + '">' + h(p.concepto) + '</button>' +
           (compacta ? '<p class="meta">Pago · ' + h(catDe(p)) + ' · ' + F.dinero(p.monto) + '</p>'
-            : '<p class="monto">' + F.dinero(p.monto) + '<span class="chip cat">' + h(catDe(p)) + '</span></p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
+            : '<p class="monto">' + (p.variable ? '<span class="aprox" title="Valor estimado">≈ </span>' : '') + F.dinero(p.monto) + '<span class="chip cat">' + h(catDe(p)) + '</span></p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
         '</div>' + botonPagado(p) +
       '</div></article>';
   }
@@ -656,6 +700,9 @@
     const opcionesCat = categorias().includes(catActual) ? categorias() : categorias().concat([catActual]);
     const av = String(p.avisos == null ? '3,1,0' : p.avisos).split(',');
     const dia = F.aFecha(p.fecha).getDate();
+    // Historial de valores de este pago mensual (los meses anteriores y siguientes de la misma serie).
+    const serie = existente ? (existente.serie || existente.id) : null;
+    const historial = serie ? pagos().filter((x) => (x.serie || x.id) === serie).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).slice(0, 8) : [];
     const montoTxt = p.monto ? Number(p.monto).toLocaleString('es-CO').replace(/,/g, '.') : '';
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
     return '<div class="pagina form">' + cabForm(existente ? 'Editar pago' : 'Nuevo pago', '#/pagos') +
@@ -666,15 +713,37 @@
       '<fieldset class="campo-grupo cats-elegir"><legend class="lbl">Categoría</legend><div class="chips">' +
         opcionesCat.map((x) => '<label class="chip-radio"><input type="radio" name="categoria" value="' + h(x) + '"' + (x === catActual ? ' checked' : '') + '><span>' + h(x) + '</span></label>').join('') +
       '</div><p class="ayuda-campo">Para crear, cambiar o borrar categorías ve a <a href="#/ajustes">Ajustes</a>.</p></fieldset>' +
-      '<div class="campo-grupo"><label class="lbl" for="p-fecha">Fecha de pago</label><input id="p-fecha" name="fecha" type="date" class="campo" required value="' + h(p.fecha) + '"></div>' +
+      '<div class="dos">' +
+        '<div class="campo-grupo"><label class="lbl" for="p-fecha">Fecha límite</label><input id="p-fecha" name="fecha" type="date" class="campo destacado" required value="' + h(p.fecha) + '" aria-describedby="p-fecha-ayuda"><p class="ayuda-campo" id="p-fecha-ayuda">Los avisos se calculan con esta fecha</p></div>' +
+        '<div class="campo-grupo"><label class="lbl" for="p-cargo">Fecha de cargo <span class="suave">(opcional)</span></label><input id="p-cargo" name="fechaCargo" type="date" class="campo" value="' + h(p.fechaCargo || '') + '" aria-describedby="p-cargo-ayuda"><p class="ayuda-campo" id="p-cargo-ayuda">Cuando llega la factura o se carga el valor</p></div>' +
+      '</div>' +
       interruptor('p-rec', 'recurrente', !!p.recurrente, 'Se repite cada mes', 'El día ' + dia + ' de cada mes') +
+      interruptor('p-var', 'variable', !!p.variable, 'Valor variable', 'El monto es un estimado; al marcar Pagado te pido el valor real') +
+      (existente && existente.recurrente && !existente.pagado
+        ? '<fieldset class="campo-grupo cats-elegir" id="p-aplicar" hidden><legend class="lbl">¿Desde cuándo aplica el nuevo valor?</legend><div class="chips">' +
+          '<label class="chip-radio"><input type="radio" name="aplicar" value="adelante" checked><span>De aquí en adelante</span></label>' +
+          '<label class="chip-radio"><input type="radio" name="aplicar" value="solo"><span>Solo este mes</span></label></div></fieldset>'
+        : '') +
       '<fieldset class="recordarme"><legend>Recordarme</legend>' + chk('3', '3 días antes') + chk('1', '1 día antes') + chk('0', 'El mismo día, 8:00 a. m.') + '</fieldset>' +
+      (historial.length > 1 ? '<section class="historial"><p class="lbl">Historial de valores</p><ul>' +
+        historial.map((x) => '<li><span class="crece">' + h(F.nombreMes(F.aFecha(x.fecha).getMonth())) + ' ' + F.aFecha(x.fecha).getFullYear() + (x.id === existente.id ? ' (este)' : '') + '</span>' +
+          '<span class="meta">' + (x.pagado ? 'Pagado' : 'Pendiente') + '</span><strong>' + F.dinero(x.monto) + '</strong></li>').join('') + '</ul></section>' : '') +
       (existente ? interruptor('p-pagado', 'pagado', !!p.pagado, 'Pagado', p.pagado && p.pagadoEl ? 'Pagado el ' + F.corta(p.pagadoEl) : 'Márcalo cuando lo pagues') : '') +
       '<p class="error-form" role="alert"></p>' +
       '<div class="pie-form">' + (existente ? '<button type="button" class="btn peligro" data-accion="borrar-pago" data-id="' + h(existente.id) + '">Eliminar</button>' : '') +
       '<button type="submit" class="btn grande">Guardar pago</button></div>' +
       '<input type="hidden" name="id" value="' + h(existente ? existente.id : '') + '">' +
       '</form></div>';
+  }
+
+  // Al cambiar el valor de un pago mensual fijo, pregunta si es solo este mes o de aquí en adelante.
+  function mostrarPreguntaValor() {
+    const box = document.getElementById('p-aplicar');
+    const f = document.getElementById('form-pago');
+    if (!box || !f) return;
+    const previo = pagos().find((x) => x.id === f.elements.id.value);
+    const n = F.leerMonto(f.elements.monto.value);
+    box.hidden = !previo || !n || n === Number(previo.monto) || f.elements.variable.checked;
   }
 
   function vacioNoEncontrado(volver) {
@@ -865,7 +934,11 @@
     switch (acc) {
       case 'editar-tarea': location.hash = '#/tarea/' + encodeURIComponent(id); break;
       case 'editar-pago': location.hash = '#/pago/' + encodeURIComponent(id); break;
-      case 'pagado': marcarPagado(id); break;
+      case 'pagado': {
+        const p = pagos().find((x) => x.id === id);
+        if (p && p.variable) pedirValorReal(p); else marcarPagado(id);
+        break;
+      }
       case 'avisos': ui.verAvisos = !ui.verAvisos; render(); break;
       case 'filtro': ui.laboralFiltro = valor; render(); break;
       case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;
@@ -911,6 +984,7 @@
     if (t.id === 'p-monto') {
       const n = F.leerMonto(t.value);
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
+      mostrarPreguntaValor();
     }
   });
 
@@ -925,6 +999,7 @@
       });
     }
     if (t.id === 't-entrega') document.getElementById('t-entrega-ayuda').textContent = textoEnDias(t.value);
+    if (t.id === 'p-var') mostrarPreguntaValor();
     if (t.id === 'p-fecha' && t.value) document.getElementById('p-rec-ayuda').textContent = 'El día ' + F.aFecha(t.value).getDate() + ' de cada mes';
     if (t.id === 'importar' && t.files && t.files[0]) importar(t.files[0]);
     if (t.dataset && t.dataset.sub && borrador) {
@@ -980,7 +1055,9 @@
       const fecha = fd.get('fecha');
       if (!monto) { err.textContent = 'Escribe el monto.'; f.monto.focus(); return; }
       if (!concepto) { err.textContent = 'Escribe el concepto.'; f.concepto.focus(); return; }
-      if (!fecha) { err.textContent = 'Elige la fecha de pago.'; f.fecha.focus(); return; }
+      if (!fecha) { err.textContent = 'Elige la fecha límite.'; f.fecha.focus(); return; }
+      const fechaCargo = fd.get('fechaCargo') || '';
+      if (fechaCargo && fechaCargo > fecha) { err.textContent = 'La fecha de cargo debe ser antes de la fecha límite.'; f.fechaCargo.focus(); return; }
       const id = fd.get('id');
       const previo = id ? pagos().find((p) => p.id === id) : null;
       const pagado = previo ? !!fd.get('pagado') : false;
@@ -989,8 +1066,19 @@
         dia: F.aFecha(fecha).getDate(), avisos: fd.getAll('aviso').join(','), pagado,
         categoria: String(fd.get('categoria') || 'Otros'),
         pagadoEl: pagado ? ((previo && previo.pagadoEl) || F.hoyIso()) : '',
+        fechaCargo, diaCargo: fechaCargo ? F.aFecha(fechaCargo).getDate() : 0, variable: !!fd.get('variable'),
       });
       if (!p.serie) p.serie = p.id;
+      // Valor fijo del pago mensual: cambia solo si el nuevo valor es "de aquí en adelante".
+      const cambioValor = previo && monto !== Number(previo.monto);
+      if (!previo || p.variable) p.montoBase = monto;
+      else if (cambioValor && (fd.get('aplicar') === 'solo' || previo.pagado || !p.recurrente)) p.montoBase = Number(previo.montoBase) || Number(previo.monto);
+      else if (cambioValor) {
+        p.montoBase = monto;
+        // Los meses siguientes que ya existen y no se han pagado también toman el nuevo valor.
+        pagos().filter((x) => x.id !== p.id && (x.serie || x.id) === p.serie && !x.pagado && x.fecha > p.fecha)
+          .forEach((x) => S.upsert('pago', Object.assign({}, x, { monto, montoBase: monto })));
+      }
       if (previo && !previo.pagado && pagado) {
         // Usa la misma lógica del botón "Pagado" para crear el próximo mes.
         S.upsert('pago', Object.assign({}, p, { pagado: false, pagadoEl: '' }));
