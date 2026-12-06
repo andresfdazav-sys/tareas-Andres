@@ -113,3 +113,14 @@ assert.match(msjQ.asunto, /Hoy llega tu quincena: 2 pagos por \$ 1\.850\.000 ant
 assert.match(msjQ.texto, /HOY LLEGA TU QUINCENA/);
 assert.strictEqual(calcularAvisos(pq, [], '2026-12-14', [15, 30]).quincena, null);
 console.log('OK: quincenas y festivos');
+
+// Préstamos: las cuotas que te deben llegan como "cobro" y no suman en lo que tienes que pagar.
+const conCobro = pq.concat([{ id: 'c1', tipo: 'cobro', contraparte: 'Juan', planNombre: 'Moto', cuota: 2, cuotas: 5, monto: 200000, fecha: '2026-12-15', pagado: false, avisos: '0' }]);
+const avC = calcularAvisos(conCobro, [], '2026-12-15', [15, 30]);
+assert.strictEqual(avC.hoy[0].tipo, 'cobro');
+assert.strictEqual(avC.quincena.total, 1850000);
+const msjC = armarCorreo(avC, '2026-12-15', '');
+assert.match(msjC.texto, /Te paga Juan · \$ 200\.000/);
+assert.match(msjC.texto, /cuota 2 de 5/);
+assert.match(msjC.texto, /Para pagar hoy \(incluye vencidos\): \$ 50\.000/); // solo el Agua vencida, no el cobro
+console.log('OK: préstamos en el correo');

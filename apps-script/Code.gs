@@ -33,7 +33,7 @@ var CONFIG = {
 
 var COLUMNAS = {
   tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'actualizado', 'subtareas', 'seguimientos'],
-  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria', 'fechaCargo', 'diaCargo', 'variable', 'montoBase'],
+  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria', 'fechaCargo', 'diaCargo', 'variable', 'montoBase', 'tipo', 'plan', 'planNombre', 'contraparte', 'cuota', 'cuotas', 'planTotal'],
 };
 var HOJAS = { tarea: 'Tareas', pago: 'Pagos' };
 var COLECCIONES = { tarea: 'tareas', pago: 'pagos' };
@@ -228,8 +228,9 @@ function calcularAvisos(pagos, tareas, hoy, diasQuincena) {
     if (p.pagado === true || !p.fecha) return;
     var d = diasEntre_(hoy, p.fecha);
     var activos = String(p.avisos === undefined || p.avisos === null ? '3,1,0' : p.avisos).split(',');
-    if (d < 0) grupos.vencidos.push({ tipo: 'pago', d: d, item: p });
-    else if (clave[d] && activos.indexOf(String(d)) >= 0) grupos[clave[d]].push({ tipo: 'pago', d: d, item: p });
+    var tipo = p.tipo === 'cobro' ? 'cobro' : 'pago'; // cobro = cuota de un préstamo que hiciste
+    if (d < 0) grupos.vencidos.push({ tipo: tipo, d: d, item: p });
+    else if (clave[d] && activos.indexOf(String(d)) >= 0) grupos[clave[d]].push({ tipo: tipo, d: d, item: p });
   });
   tareas.forEach(function (t) {
     if (t.estado === 'hecha' || t.avisar === false || !t.entrega) return;
@@ -242,7 +243,7 @@ function calcularAvisos(pagos, tareas, hoy, diasQuincena) {
   grupos.quincena = null;
   if (esQuincena(hoy, diasQuincena)) {
     var hasta = quincenaSiguiente(hoy, diasQuincena);
-    var lq = pagos.filter(function (p) { return p.pagado !== true && p.fecha && String(p.fecha).slice(0, 10) < hasta; })
+    var lq = pagos.filter(function (p) { return p.pagado !== true && p.tipo !== 'cobro' && p.fecha && String(p.fecha).slice(0, 10) < hasta; })
       .sort(function (a, b) { return String(a.fecha).localeCompare(String(b.fecha)); });
     grupos.quincena = { hasta: hasta, pagos: lq, total: lq.reduce(function (s, p) { return s + (Number(p.monto) || 0); }, 0) };
     grupos.total += 1;
@@ -262,16 +263,17 @@ function esc_(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
 /** Arma el asunto y el cuerpo del correo. Función pura. */
 function armarCorreo(av, hoy, urlApp) {
-  var nPagos = 0, nTareas = 0, totalHoy = 0;
+  var nPagos = 0, nTareas = 0, nCobros = 0, totalHoy = 0;
   ['vencidos', 'hoy', 'manana', 'tres'].forEach(function (k) {
     av[k].forEach(function (a) {
-      if (a.tipo === 'pago') { nPagos++; if (a.d <= 0) totalHoy += Number(a.item.monto) || 0; } else nTareas++;
+      if (a.tipo === 'pago') { nPagos++; if (a.d <= 0) totalHoy += Number(a.item.monto) || 0; } else if (a.tipo === 'cobro') nCobros++; else nTareas++;
     });
   });
 
   var partes = [];
   if (nPagos) partes.push(nPagos + (nPagos === 1 ? ' pago' : ' pagos'));
   if (nTareas) partes.push(nTareas + (nTareas === 1 ? ' tarea' : ' tareas'));
+  if (nCobros) partes.push(nCobros + (nCobros === 1 ? ' cobro' : ' cobros'));
   var asunto = av.quincena
     ? 'Hoy llega tu quincena: ' + (av.quincena.pagos.length ? av.quincena.pagos.length + (av.quincena.pagos.length === 1 ? ' pago' : ' pagos') + ' por ' + dinero_(av.quincena.total) + ' antes del ' + fechaLarga_(av.quincena.hasta) : 'sin pagos pendientes hasta el ' + fechaLarga_(av.quincena.hasta))
     : av.hoy.length && av.hoy[0].tipo === 'pago' && av.hoy.length === 1 && !av.vencidos.length
@@ -306,7 +308,10 @@ function armarCorreo(av, hoy, urlApp) {
     texto += '\n' + titulos[k].toUpperCase() + '\n';
     av[k].forEach(function (a) {
       var it = a.item, linea, detalle;
-      if (a.tipo === 'pago') {
+      if (a.tipo === 'cobro') {
+        linea = 'Te paga ' + it.contraparte + ' · ' + dinero_(it.monto);
+        detalle = 'Préstamo' + (it.planNombre && it.planNombre !== it.contraparte ? ' · ' + it.planNombre : '') + ' · cuota ' + it.cuota + ' de ' + it.cuotas + ' · ' + fechaLarga_(String(it.fecha).slice(0, 10)) + (a.d < 0 ? ' · atrasada ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
+      } else if (a.tipo === 'pago') {
         linea = it.concepto + ' · ' + (it.variable === true ? '≈ ' : '') + dinero_(it.monto);
         detalle = 'Pago' + (it.categoria ? ' · ' + it.categoria : '') + ' · límite ' + fechaLarga_(it.fecha) + (it.recurrente ? ' · mensual' : '') + (a.d < 0 ? ' · hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
       } else {
