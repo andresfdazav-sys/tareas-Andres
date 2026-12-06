@@ -35,6 +35,8 @@
     mas: '<path d="M12 5v14M5 12h14"/>',
     izq: '<path d="m15 18-6-6 6-6"/>',
     der: '<path d="m9 18 6-6-6-6"/>',
+    arriba: '<path d="m18 15-6-6-6 6"/>',
+    abajo: '<path d="m6 9 6 6 6-6"/>',
     check: '<path d="m5 12 5 5L20 7"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     sync: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
@@ -50,21 +52,57 @@
   const tareasAbiertas = () => tareas().filter((t) => t.estado !== 'hecha');
   const pagosPendientes = () => pagos().filter((p) => !p.pagado);
 
-  // Categorías de pagos: unas sugeridas + las que Andrés vaya escribiendo.
-  // Los pagos viejos sin categoría cuentan como "Otros".
-  const CATEGORIAS_BASE = ['Vivienda', 'Servicios', 'Transporte', 'Deudas', 'Otros'];
+  // Categorías de pagos: se configuran en Ajustes (se guardan en la cuenta).
+  // "Otros" siempre existe y va de última; los pagos sin categoría cuentan como "Otros".
+  const CATEGORIAS_BASE = ['Vivienda', 'Servicios', 'Transporte', 'Deudas'];
   const catDe = (p) => String((p && p.categoria) || '').trim() || 'Otros';
-  function categorias() {
-    const propias = Array.from(new Set(pagos().map(catDe))).filter((c) => !CATEGORIAS_BASE.includes(c))
-      .sort((a, b) => a.localeCompare(b, 'es'));
-    return CATEGORIAS_BASE.slice(0, -1).concat(propias, ['Otros']);
+  function categoriasPropias() {
+    return (Array.isArray(st.categorias) ? st.categorias : CATEGORIAS_BASE).filter((c) => c && c !== 'Otros');
   }
-  // Mismo nombre aunque se escriba con otras mayúsculas ("vivienda" = "Vivienda").
-  function normalizarCat(txt) {
-    const t = String(txt || '').trim().replace(/\s+/g, ' ');
-    if (!t) return 'Otros';
-    const igual = categorias().find((c) => c.toLocaleLowerCase('es') === t.toLocaleLowerCase('es'));
-    return igual || t.charAt(0).toLocaleUpperCase('es') + t.slice(1);
+  function categorias() { return categoriasPropias().concat(['Otros']); }
+  const limpiarNombreCat = (txt) => String(txt || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  const mismaCat = (a, b) => a.toLocaleLowerCase('es') === b.toLocaleLowerCase('es');
+
+  // Cambia la categoría de todos los pagos que tenían "de" (al renombrar o borrar).
+  function moverPagosDeCategoria(de, a) {
+    pagos().filter((p) => catDe(p) === de).forEach((p) => S.upsert('pago', Object.assign({}, p, { categoria: a })));
+  }
+  function agregarCategoria() {
+    const i = document.getElementById('cat-nueva');
+    const nombre = limpiarNombreCat(i.value);
+    const err = document.getElementById('cat-error');
+    if (!nombre) { i.focus(); return; }
+    const existe = categorias().find((c) => mismaCat(c, nombre));
+    if (existe) { err.textContent = 'Ya existe la categoría ' + existe + '.'; i.focus(); return; }
+    err.textContent = '';
+    i.value = '';
+    S.guardarCategorias(categoriasPropias().concat([nombre]));
+    toast('Categoría ' + nombre + ' agregada');
+  }
+  function renombrarCategoria(viejo, txt) {
+    const nuevo = limpiarNombreCat(txt);
+    if (!nuevo || nuevo === viejo) { refrescarCategorias(); return; }
+    if (mismaCat(nuevo, 'Otros') || categoriasPropias().some((c) => c !== viejo && mismaCat(c, nuevo))) {
+      toast('Ya existe una categoría llamada ' + nuevo); refrescarCategorias(); return;
+    }
+    S.guardarCategorias(categoriasPropias().map((c) => (c === viejo ? nuevo : c)));
+    moverPagosDeCategoria(viejo, nuevo);
+    if (ui.pagosCat === viejo) ui.pagosCat = nuevo;
+    toast(viejo + ' ahora se llama ' + nuevo);
+  }
+  function borrarCategoria(nombre) {
+    const n = pagos().filter((p) => catDe(p) === nombre).length;
+    S.guardarCategorias(categoriasPropias().filter((c) => c !== nombre));
+    moverPagosDeCategoria(nombre, 'Otros');
+    if (ui.pagosCat === nombre) ui.pagosCat = '';
+    toast('Categoría ' + nombre + ' borrada' + (n ? ': ' + n + (n === 1 ? ' pago pasó' : ' pagos pasaron') + ' a Otros' : ''));
+  }
+  function moverCategoria(nombre, paso) {
+    const l = categoriasPropias();
+    const i = l.indexOf(nombre), j = i + paso;
+    if (i < 0 || j < 0 || j >= l.length) return;
+    [l[i], l[j]] = [l[j], l[i]];
+    S.guardarCategorias(l);
   }
   const porFecha = (campo) => (a, b) => String(a[campo] || '9999').localeCompare(String(b[campo] || '9999'));
 
@@ -380,7 +418,8 @@
     const esMesActual = a === hoyD.getFullYear() && m === hoyD.getMonth();
     const atrasadosTodo = esMesActual ? pagosPendientes().filter((p) => p.fecha < F.iso(new Date(a, m, 1))).sort(porFecha('fecha')) : [];
     // Categorías que tienen pagos en este mes (o atrasados): son los filtros que se muestran.
-    const catsMes = categorias().filter((c) => rTodo.delMes.concat(atrasadosTodo).some((p) => catDe(p) === c));
+    const usadas = rTodo.delMes.concat(atrasadosTodo).map(catDe);
+    const catsMes = Array.from(new Set(categorias().concat(usadas))).filter((c) => usadas.includes(c));
     if (ui.pagosCat && !catsMes.includes(ui.pagosCat)) catsMes.push(ui.pagosCat);
     const cat = ui.pagosCat;
     const enCat = (p) => !cat || catDe(p) === cat;
@@ -611,8 +650,10 @@
   function vistaFormPago(id) {
     const existente = id ? pagos().find((p) => p.id === id) : null;
     if (id && !existente) return vacioNoEncontrado('#/pagos');
-    const p = existente || { concepto: '', monto: '', fecha: F.hoyIso(), recurrente: true, pagado: false, avisos: '3,1,0', categoria: ui.pagosCat || '' };
-    const catActual = existente ? catDe(p) : (p.categoria || '');
+    const p = existente || { concepto: '', monto: '', fecha: F.hoyIso(), recurrente: true, pagado: false, avisos: '3,1,0', categoria: ui.pagosCat || 'Otros' };
+    const catActual = catDe(p);
+    // Si el pago tiene una categoría que ya no está en la lista, se muestra igual para no perderla.
+    const opcionesCat = categorias().includes(catActual) ? categorias() : categorias().concat([catActual]);
     const av = String(p.avisos == null ? '3,1,0' : p.avisos).split(',');
     const dia = F.aFecha(p.fecha).getDate();
     const montoTxt = p.monto ? Number(p.monto).toLocaleString('es-CO').replace(/,/g, '.') : '';
@@ -622,10 +663,9 @@
       '<div class="monto-grande"><label class="lbl suave" for="p-monto">Monto</label>' +
       '<div class="monto-fila"><span class="moneda">$</span><input id="p-monto" name="monto" inputmode="numeric" autocomplete="off" required value="' + h(montoTxt) + '" placeholder="0"><span class="cop">COP</span></div></div>' +
       '<div class="campo-grupo"><label class="lbl" for="p-concepto">Concepto</label><input id="p-concepto" name="concepto" class="campo" required maxlength="120" value="' + h(p.concepto) + '" placeholder="Ej.: Arriendo apartamento"></div>' +
-      '<div class="campo-grupo"><label class="lbl" for="p-cat">Categoría</label><input id="p-cat" name="categoria" class="campo" list="lista-cats" maxlength="40" autocomplete="off" value="' + h(catActual) + '" placeholder="Elige una o escribe una nueva">' +
-      '<datalist id="lista-cats">' + categorias().map((x) => '<option value="' + h(x) + '">').join('') + '</datalist>' +
-      '<div class="chips">' + categorias().map((x) => '<button type="button" class="chip' + (x === catActual ? ' activo' : '') + '" data-accion="usar-cat" data-valor="' + h(x) + '">' + h(x) + '</button>').join('') + '</div>' +
-      '<p class="ayuda-campo">Si la dejas vacía queda en Otros.</p></div>' +
+      '<fieldset class="campo-grupo cats-elegir"><legend class="lbl">Categoría</legend><div class="chips">' +
+        opcionesCat.map((x) => '<label class="chip-radio"><input type="radio" name="categoria" value="' + h(x) + '"' + (x === catActual ? ' checked' : '') + '><span>' + h(x) + '</span></label>').join('') +
+      '</div><p class="ayuda-campo">Para crear, cambiar o borrar categorías ve a <a href="#/ajustes">Ajustes</a>.</p></fieldset>' +
       '<div class="campo-grupo"><label class="lbl" for="p-fecha">Fecha de pago</label><input id="p-fecha" name="fecha" type="date" class="campo" required value="' + h(p.fecha) + '"></div>' +
       interruptor('p-rec', 'recurrente', !!p.recurrente, 'Se repite cada mes', 'El día ' + dia + ' de cada mes') +
       '<fieldset class="recordarme"><legend>Recordarme</legend>' + chk('3', '3 días antes') + chk('1', '1 día antes') + chk('0', 'El mismo día, 8:00 a. m.') + '</fieldset>' +
@@ -672,12 +712,51 @@
       '<p class="error-form" role="alert"></p>' +
       '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div>' +
       '</form>' +
+      seccionCategorias() +
       '<section class="bloque"><h2 class="h-sub">Cuenta y sincronización</h2>' + cuenta + '</section>' +
       '<section class="bloque"><h2 class="h-sub">Copia de seguridad</h2><div class="pie-form">' +
       '<button type="button" class="btn secundario" data-accion="exportar">Descargar copia</button>' +
       '<label class="btn secundario" for="importar">Restaurar copia</label><input id="importar" type="file" accept="application/json,.json" class="oculto"></div></section>' +
       (eventoInstalar ? '<section class="bloque"><h2 class="h-sub">Instalar</h2><button type="button" class="btn" data-accion="instalar">Instalar Mis tareas</button></section>' : '') +
       '</div>';
+  }
+
+  // Ajustes no se redibuja entero (para no borrar lo que estés escribiendo): solo la lista de categorías.
+  function refrescarCategorias() {
+    const sec = document.getElementById('categorias');
+    if (!sec) return;
+    const act = document.activeElement;
+    if (act && act.dataset && act.dataset.cat) return; // está cambiando un nombre
+    const nueva = document.getElementById('cat-nueva');
+    const texto = nueva ? nueva.value : '';
+    const conFoco = act === nueva;
+    const err = document.getElementById('cat-error');
+    const msg = err ? err.textContent : '';
+    sec.outerHTML = seccionCategorias();
+    const n2 = document.getElementById('cat-nueva');
+    n2.value = texto;
+    document.getElementById('cat-error').textContent = msg;
+    if (conFoco) n2.focus();
+  }
+
+  function seccionCategorias() {
+    const propias = categoriasPropias();
+    const cuantos = (c) => pagos().filter((p) => catDe(p) === c).length;
+    const meta = (c) => { const n = cuantos(c); return n ? n + (n === 1 ? ' pago' : ' pagos') : 'Sin pagos'; };
+    const fila = (c, i) => '<li class="fila-cat-aj">' +
+      '<label class="oculto" for="cat-' + i + '">Nombre de la categoría ' + h(c) + '</label>' +
+      '<input id="cat-' + i + '" class="campo" data-cat="' + h(c) + '" value="' + h(c) + '" maxlength="40" autocomplete="off">' +
+      '<span class="meta">' + meta(c) + '</span>' +
+      '<button type="button" class="btn-icono plano" data-accion="cat-subir" data-valor="' + h(c) + '" aria-label="Subir ' + h(c) + '"' + (i === 0 ? ' disabled' : '') + '>' + icono('arriba', 18) + '</button>' +
+      '<button type="button" class="btn-icono plano" data-accion="cat-bajar" data-valor="' + h(c) + '" aria-label="Bajar ' + h(c) + '"' + (i === propias.length - 1 ? ' disabled' : '') + '>' + icono('abajo', 18) + '</button>' +
+      '<button type="button" class="btn-x" data-accion="cat-borrar" data-valor="' + h(c) + '" aria-label="Borrar ' + h(c) + '">' + icono('x', 16) + '</button></li>';
+    return '<section class="bloque" id="categorias"><h2 class="h-sub">Categorías de pagos</h2>' +
+      '<p class="ayuda">Son las que eliges al crear un pago. Para cambiar un nombre, edítalo y sal del campo: sus pagos se actualizan solos. Al borrar una, sus pagos pasan a Otros.</p>' +
+      '<ul class="lista-cats-aj">' + propias.map(fila).join('') +
+      '<li class="fila-cat-aj fija"><span class="crece">Otros</span><span class="meta">' + meta('Otros') + ' · siempre disponible</span></li></ul>' +
+      '<div class="agregar-cat"><label class="oculto" for="cat-nueva">Nueva categoría</label><input id="cat-nueva" class="campo" maxlength="40" autocomplete="off" placeholder="Nueva categoría, ej.: Salud">' +
+      '<button type="button" class="btn secundario" data-accion="cat-agregar">Agregar</button></div>' +
+      '<p class="error-form" id="cat-error" role="alert"></p></section>';
   }
 
   // Pantalla de bienvenida cuando falta entrar con Google.
@@ -731,7 +810,11 @@
     const selPos = enfocado && document.activeElement.selectionStart;
     const esForm = r.vista.startsWith('form') || r.vista === 'ajustes';
     // No redibujar un formulario abierto cuando llegan datos de la sincronización.
-    if (esForm && ultimaVista === location.hash && $vista.querySelector('form')) { actualizarMarco(r); return; }
+    if (esForm && ultimaVista === location.hash && $vista.querySelector('form')) {
+      if (r.vista === 'ajustes') refrescarCategorias();
+      actualizarMarco(r);
+      return;
+    }
     let html;
     switch (r.vista) {
       case 'laboral': html = vistaLaboral(); break;
@@ -787,7 +870,10 @@
       case 'filtro': ui.laboralFiltro = valor; render(); break;
       case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;
       case 'filtro-cat': ui.pagosCat = valor || ''; render(); break;
-      case 'usar-cat': { const i = document.getElementById('p-cat'); i.value = valor; el.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('activo', c === el)); break; }
+      case 'cat-agregar': agregarCategoria(); break;
+      case 'cat-borrar': if (confirmarBorrado(el)) borrarCategoria(valor); break;
+      case 'cat-subir': moverCategoria(valor, -1); break;
+      case 'cat-bajar': moverCategoria(valor, 1); break;
       case 'mes-pagos': { const d = new Date(ui.pagosMes.a, ui.pagosMes.m + Number(valor), 1); ui.pagosMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
       case 'mes-cal': { const d = new Date(ui.calMes.a, ui.calMes.m + Number(valor), 1); ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
       case 'cal-hoy': { const d = new Date(); ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; ui.calDia = F.hoyIso(); render(); break; }
@@ -831,7 +917,8 @@
   $vista.addEventListener('change', (e) => {
     const t = e.target;
     if (t.id === 'tema-filtro') { ui.temaFiltro = t.value; render(); }
-    if (t.type === 'radio') {
+    if (t.dataset && t.dataset.cat) renombrarCategoria(t.dataset.cat, t.value);
+    if (t.type === 'radio' && t.closest('.segmentado')) {
       t.closest('.segmentado').querySelectorAll('.seg').forEach((l) => {
         const on = l.querySelector('input').checked;
         l.className = 'seg' + (on ? ' activo' + (t.name === 'prioridad' ? ' prio-' + l.querySelector('input').value : '') : '');
@@ -850,6 +937,8 @@
   $vista.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing) return;
     if (e.target.id === 'sub-nueva') { e.preventDefault(); agregarSubtarea(); }
+    if (e.target.id === 'cat-nueva') { e.preventDefault(); agregarCategoria(); }
+    if (e.target.dataset && e.target.dataset.cat) { e.preventDefault(); e.target.blur(); }
     if (e.target.id === 'sg-texto' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); agregarSeguimiento(); }
   });
 
@@ -898,7 +987,7 @@
       const p = Object.assign({}, previo || {}, {
         id: id || S.nuevoId(), concepto, monto, fecha, recurrente: !!fd.get('recurrente'),
         dia: F.aFecha(fecha).getDate(), avisos: fd.getAll('aviso').join(','), pagado,
-        categoria: normalizarCat(fd.get('categoria')),
+        categoria: String(fd.get('categoria') || 'Otros'),
         pagadoEl: pagado ? ((previo && previo.pagadoEl) || F.hoyIso()) : '',
       });
       if (!p.serie) p.serie = p.id;

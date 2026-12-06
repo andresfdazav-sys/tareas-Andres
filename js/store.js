@@ -12,7 +12,7 @@
   // Versión de Firebase que se carga desde el sitio oficial de Google (gstatic).
   const SDK = 'https://www.gstatic.com/firebasejs/13.2.0/';
 
-  const LS = { datos: 'mt.datos', cola: 'mt.cola', cfg: 'mt.cfg', migrado: 'mt.migrado.' };
+  const LS = { datos: 'mt.datos', cola: 'mt.cola', cfg: 'mt.cfg', migrado: 'mt.migrado.', categorias: 'mt.categorias' };
   const COLECCION = { tarea: 'tareas', pago: 'pagos' };
 
   function leer(clave, porDefecto) {
@@ -39,6 +39,8 @@
     sesion: configurado ? 'cargando' : 'local',
     datos: configurado ? { tareas: [], pagos: [] } : datosLocales(),
     cfg: Object.assign({ nombre: '' }, leer(LS.cfg, {})),
+    // Categorías de pagos que Andrés configuró en Ajustes (null = aún no las ha tocado: se usan las sugeridas).
+    categorias: configurado ? null : leer(LS.categorias, null),
     usuario: null,
     cargado: !configurado, // ya llegaron los datos de la cuenta
     pendientes: false, // hay cambios guardados en el dispositivo que aún no llegan a la nube
@@ -123,6 +125,18 @@
     }
   }
 
+  // Lista de categorías de pagos: en la cuenta (documento usuarios/{uid}) para verla igual en todos los dispositivos.
+  function guardarCategorias(listaCats) {
+    estado.categorias = listaCats.slice();
+    if (nube.uid) {
+      const { doc, setDoc } = nube.fs;
+      setDoc(doc(nube.db, 'usuarios', nube.uid), { categoriasPagos: estado.categorias }, { merge: true }).catch(errorEscritura);
+    } else {
+      escribir(LS.categorias, estado.categorias);
+    }
+    avisar();
+  }
+
   function guardarCfg(cfg) {
     estado.cfg = Object.assign({}, estado.cfg, cfg);
     escribir(LS.cfg, estado.cfg);
@@ -170,7 +184,7 @@
       nube.instantaneas = {};
       if (!u) {
         nube.uid = null;
-        Object.assign(estado, { sesion: 'fuera', usuario: null, datos: { tareas: [], pagos: [] }, cargado: false, pendientes: false });
+        Object.assign(estado, { sesion: 'fuera', usuario: null, datos: { tareas: [], pagos: [] }, categorias: null, cargado: false, pendientes: false });
         avisar();
         return;
       }
@@ -184,9 +198,22 @@
         .catch(errorEscritura);
       escuchar('tarea');
       escuchar('pago');
+      escucharPerfil();
       avisar();
       migrarLocal(false);
     });
+  }
+
+  function escucharPerfil() {
+    const { doc, onSnapshot } = nube.fs;
+    const uid = nube.uid;
+    const cancelar = onSnapshot(doc(nube.db, 'usuarios', uid), (snap) => {
+      if (nube.uid !== uid) return;
+      const d = snap.exists() ? snap.data() : {};
+      estado.categorias = Array.isArray(d.categoriasPagos) ? d.categoriasPagos : null;
+      avisar();
+    }, () => { /* sin perfil: se usan las categorías sugeridas */ });
+    nube.cancelar.push(cancelar);
   }
 
   function escuchar(tipo) {
@@ -352,7 +379,7 @@
   window.addEventListener('offline', () => { estado.sinConexion = true; avisar(); });
 
   window.Store = {
-    estado, upsert, eliminar, guardarCfg, nuevoId, reemplazarTodo, entrar, salir,
+    estado, upsert, eliminar, guardarCfg, guardarCategorias, nuevoId, reemplazarTodo, entrar, salir,
     configurado: () => configurado,
     conectado: () => !!nube.uid,
     datosEnDispositivo: hayDatosLocales,
