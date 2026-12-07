@@ -563,3 +563,11 @@ textarea.campo { height: auto; padding: 12px 14px; min-height: 160px; resize: ve
 .texto-leido summary { cursor: pointer; color: var(--primario); padding: 6px 0; }
 .texto-leido pre { white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; background: var(--superficie); border: 1px solid var(--borde); border-radius: 10px; padding: 10px; font-size: 12px; }
 .lista-cuotas li.futura { opacity: .6; }
+
+/* Compras agrupadas por descripción */
+.grupo-compras > summary { list-style: none; }
+.grupo-compras > summary::-webkit-details-marker { display: none; }
+.grupo-compras > summary .fila-cat-cab .crece::before { content: '▸ '; color: var(--suave); }
+.grupo-compras[open] > summary .fila-cat-cab .crece::before { content: '▾ '; }
+.grupo-compras[open] > summary { border-color: var(--primario); }
+.grupo-compras > .por-cat { margin: 8px 0 4px 14px; padding-left: 10px; border-left: 2px solid var(--borde); }
