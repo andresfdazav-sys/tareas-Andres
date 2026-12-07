@@ -829,6 +829,7 @@
       '<div class="campo-grupo crece"><label class="lbl" for="tj-minimo">Pago mínimo del extracto</label><input id="tj-minimo" name="minimo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(t.minimo)) + '" placeholder="$ 0"></div>' +
       '<button type="submit" class="btn secundario">Revisar</button></form>' + res + '</section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras y créditos</h2><a href="#/plan/nuevo/compra" data-accion="compra-tj" data-valor="' + h(t.nombre) + '">+ Agregar</a></div>' +
+      '<a class="btn secundario ancho" href="#/tarjeta/' + enc + '/pegar">Pegar lista de compras</a>' +
       '<div class="por-cat">' + (activas.length ? activas.map(filaEnCupo).join('') : vacio('No tienes compras ni créditos pendientes aquí.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaEnCupo).join('') + '</div></details>' : '') +
       '</section></div>';
@@ -844,6 +845,8 @@
       '<div class="campo-grupo"><label class="lbl" for="tj-nombre">Nombre</label><input id="tj-nombre" name="nombre" class="campo" required maxlength="40" value="' + h(cfg.nombre || '') + '" placeholder="Ej.: Visa Bancolombia o Addi"></div>' +
       '<div class="dos"><div class="campo-grupo"><label class="lbl" for="tj-cupo">Cupo total</label><input id="tj-cupo" name="cupo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(cfg.cupo)) + '" placeholder="$ 0"></div>' +
       '<div class="campo-grupo"><label class="lbl" for="tj-dia">Día de pago <span class="suave">(opcional)</span></label><input id="tj-dia" name="diaPago" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(cfg.diaPago || '') + '"></div></div>' +
+      '<div class="dos"><div class="campo-grupo"><label class="lbl" for="tj-corte">Día de corte <span class="suave">(opcional)</span></label><input id="tj-corte" name="diaCorte" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(cfg.diaCorte || '') + '"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="tj-tasa">Tasa E.A. % <span class="suave">(opcional)</span></label><input id="tj-tasa" name="tasaEA" class="campo" inputmode="decimal" autocomplete="off" value="' + h(cfg.tasaEA ? String(cfg.tasaEA).replace('.', ',') : '') + '" placeholder="Ej.: 28,5"></div></div>' +
       '<p class="ayuda-campo">El disponible es el cupo menos lo que te falta pagar de las compras a cuotas con este nombre y de los préstamos que debes con esta entidad.' + (nombre ? ' Si cambias el nombre, sus compras se pasan solas al nuevo nombre.' : '') + '</p>' +
       '<p class="error-form" role="alert"></p>' +
       '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div></form>' +
@@ -858,7 +861,11 @@
     if (dia && (dia < 1 || dia > 31)) { err.textContent = 'El día de pago debe estar entre 1 y 31.'; f.diaPago.focus(); return; }
     if (!mismaTj(nombre, previo) && tjDe(nombre)) { err.textContent = 'Ya tienes una tarjeta o cupo con ese nombre.'; f.nombre.focus(); return; }
     const antes = previo ? tjDe(previo) : null;
-    const nueva = Object.assign({}, antes || {}, { nombre, cupo: F.leerMonto(fd.get('cupo')), diaPago: dia });
+    const corte = Number(fd.get('diaCorte')) || 0;
+    if (corte && (corte < 1 || corte > 31)) { err.textContent = 'El día de corte debe estar entre 1 y 31.'; f.diaCorte.focus(); return; }
+    const tasa = leerTasa(fd.get('tasaEA'));
+    if (tasa < 0 || tasa > 200) { err.textContent = 'Revisa la tasa E.A.'; f.tasaEA.focus(); return; }
+    const nueva = Object.assign({}, antes || {}, { nombre, cupo: F.leerMonto(fd.get('cupo')), diaPago: dia, diaCorte: corte, tasaEA: tasa });
     const lista = tjConfig().filter((t) => !(previo && mismaTj(t.nombre, previo))).concat([nueva]);
     S.guardarTarjetas(lista);
     // Cambio de nombre: las compras de la tarjeta se van con ella.
@@ -877,6 +884,152 @@
     ui.tjMes = { nombre, mes };
     const t = infoTarjeta(nombre, mes);
     toast(!minimo ? 'Pago mínimo borrado' : t.cuadra ? 'El pago mínimo cuadra con tus cuotas' : 'El pago mínimo no cuadra: diferencia de ' + F.dinero(Math.abs(t.dif)));
+  }
+
+  // ---------- Pegar una lista de compras de la tarjeta ----------
+  // Una línea por compra: fecha, valor y número de cuotas, en el orden que sea. Ej.: "19/06/2026; Compra nacional; 29.930; 30".
+  const leerTasa = (v) => { const n = parseFloat(String(v || '').replace(/[^\d,.]/g, '').replace(',', '.')); return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; };
+  const MES_IDX = { ene: 0, feb: 1, mar: 2, abr: 3, may: 4, jun: 5, jul: 6, ago: 7, sep: 8, set: 8, oct: 9, nov: 10, dic: 11 };
+  function leerLineasCompras(texto) {
+    const hoy = F.hoyIso();
+    let anioCtx = 0;
+    const res = [];
+    String(texto || '').split(/\r?\n/).forEach((linea0, i) => {
+      let linea = linea0.trim();
+      if (!linea) return;
+      // Encabezado "Mayo 2026": da el año a las líneas siguientes que no lo traen.
+      const cab = linea.match(/^([a-záéíóú]+)\.?\s+(\d{4})$/i);
+      if (cab && MES_IDX[cab[1].slice(0, 3).toLowerCase()] !== undefined) { anioCtx = Number(cab[2]); return; }
+      let fecha = '', m;
+      if ((m = linea.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/))) fecha = F.iso(new Date(+m[1], +m[2] - 1, +m[3]));
+      else if ((m = linea.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/))) fecha = F.iso(new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2] - 1, +m[1]));
+      else if ((m = linea.match(/\b([a-záéíóú]{3,})\.?\s+(\d{1,2})(?:,?\s+(?:de\s+)?(\d{4}))?\b/i)) && MES_IDX[m[1].slice(0, 3).toLowerCase()] !== undefined) fecha = fechaSinAnio(MES_IDX[m[1].slice(0, 3).toLowerCase()], +m[2], m[3] ? +m[3] : anioCtx, hoy);
+      else if ((m = linea.match(/\b(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3,})\.?(?:,?\s+(?:de\s+)?(\d{4}))?\b/i)) && MES_IDX[m[2].slice(0, 3).toLowerCase()] !== undefined) fecha = fechaSinAnio(MES_IDX[m[2].slice(0, 3).toLowerCase()], +m[1], m[3] ? +m[3] : anioCtx, hoy);
+      if (m && fecha) linea = linea.replace(m[0], ' ');
+      let cuotas = 0;
+      if ((m = linea.match(/\b(\d{1,3})\s*cuotas?\b/i)) || (m = linea.match(/\b[xX]\s*(\d{1,3})\b/))) { cuotas = +m[1]; linea = linea.replace(m[0], ' '); }
+      // Valor: el número con puntos de miles o con "$"; si no, el número más grande.
+      let valor = 0;
+      const nums = linea.match(/\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$\s*\d+|\b\d{4,}\b/g) || [];
+      nums.forEach((t) => { const v = F.leerMonto(t.replace(/,\d{1,2}$/, '')); if (v > valor) { valor = v; m = t; } });
+      if (valor) linea = linea.replace(m, ' ');
+      if (!cuotas) { const c = linea.match(/(?:^|[\s;,\t])(\d{1,3})(?=[\s;,\t]*$)/); if (c && +c[1] >= 1 && +c[1] <= 120) { cuotas = +c[1]; linea = linea.replace(new RegExp(c[1] + '(?=[\\s;,\\t]*$)'), ' '); } }
+      const desc = linea.replace(/[-–$;|\t]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[,.\s]+|[,.\s]+$/g, '');
+      const err = !fecha ? 'sin fecha' : !valor ? 'sin valor' : (cuotas < 0 || cuotas > 120) ? 'cuotas' : '';
+      res.push({ linea: i + 1, texto: linea0.trim(), fecha, valor, cuotas: cuotas || 1, desc: desc ? desc.charAt(0).toUpperCase() + desc.slice(1).toLowerCase() : 'Compra', error: err });
+    });
+    return res;
+  }
+  // "Junio 19" sin año: el más reciente que no sea futuro.
+  function fechaSinAnio(mes, dia, anio, hoy) {
+    if (anio) return F.iso(new Date(anio, mes, dia));
+    const a = Number(hoy.slice(0, 4));
+    const f = F.iso(new Date(a, mes, dia));
+    return f > hoy ? F.iso(new Date(a - 1, mes, dia)) : f;
+  }
+  // Fecha de la primera cuota: el día de pago después del corte; sin corte, el día de pago del mes siguiente.
+  function primeraCuotaTarjeta(fechaCompra, cfg) {
+    const dp = Number(cfg.diaPago) || 0, dc = Number(cfg.diaCorte) || 0;
+    if (!dp) return F.sumarMeses(fechaCompra, 1);
+    const d = F.aFecha(fechaCompra);
+    const mes1 = F.iso(new Date(d.getFullYear(), d.getMonth(), 1));
+    if (!dc) return F.sumarMeses(mes1, 1, dp);
+    let corte = F.sumarMeses(mes1, 0, dc);
+    if (corte < fechaCompra) corte = F.sumarMeses(mes1, 1, dc);
+    let pago = F.sumarMeses(corte.slice(0, 8) + '01', 0, dp);
+    if (pago <= corte) pago = F.sumarMeses(pago, 1, dp);
+    return pago;
+  }
+  function planLote(x, cfg, tasa) {
+    const primera = primeraCuotaTarjeta(x.fecha, cfg);
+    const am = tasa && x.cuotas > 1 ? amortizar(x.valor, tasa, 0, { n: x.cuotas }) : null;
+    const filas = am && !am.error ? am.filas : null;
+    const base = Math.round(x.valor / x.cuotas);
+    const cuotas = [];
+    for (let i = 0; i < x.cuotas; i++) {
+      const f = filas ? filas[i] : null;
+      cuotas.push({ fecha: F.sumarMeses(primera, i, F.aFecha(primera).getDate()), capital: f ? f.capital : 0, interes: f ? f.interes : 0, monto: f ? f.capital + f.interes : (i === x.cuotas - 1 ? x.valor - base * (x.cuotas - 1) : base) });
+    }
+    return { primera, cuotas, conInteres: !!filas };
+  }
+  const yaEstaLote = (nombre, x) => comprasDeTarjeta(nombre).some((p) => p.l[0].fechaCompra === x.fecha && Number(p.l[0].planTotal) === x.valor);
+  function vistaLote(nombre) {
+    if (!tjDe(nombre) && !tarjetasUsadas().some((n) => mismaTj(n, nombre))) return vacioNoEncontrado('#/cuotas');
+    const cfg = tjDe(nombre) || { nombre };
+    return '<div class="pagina form">' + cabForm('Pegar compras', '#/tarjeta/' + encodeURIComponent(nombre)) +
+      '<form id="form-lote" class="formulario" novalidate><input type="hidden" name="tarjeta" value="' + h(nombre) + '">' +
+      '<p class="ayuda">Pega o escribe una compra por línea con su fecha, su valor y sus cuotas, como salen en la app del banco. Ejemplo:<br><code>19/06/2026; Compra nacional; 29.930; 30</code><br><code>Junio 09 · Mercado · $ 284.000 · 30 cuotas</code></p>' +
+      '<div class="campo-grupo"><label class="lbl" for="lt-texto">Compras de ' + h(cfg.nombre || nombre) + '</label><textarea id="lt-texto" name="texto" class="campo" rows="8" placeholder="19/06/2026; Compra nacional; 29.930; 30"></textarea></div>' +
+      '<div class="dos"><div class="campo-grupo"><label class="lbl" for="lt-tasa">Tasa E.A. % <span class="suave">(opcional)</span></label><input id="lt-tasa" name="tasaEA" class="campo" inputmode="decimal" autocomplete="off" value="' + h(cfg.tasaEA ? String(cfg.tasaEA).replace('.', ',') : '') + '" placeholder="Ej.: 28,5"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="lt-dia">Día de pago</label><input id="lt-dia" name="diaPago" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(cfg.diaPago || '') + '"></div></div>' +
+      '<div class="dos"><div class="campo-grupo"><label class="lbl" for="lt-corte">Día de corte <span class="suave">(opcional)</span></label><input id="lt-corte" name="diaCorte" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(cfg.diaCorte || '') + '"></div><span></span></div>' +
+      '<p class="ayuda-campo">Con la tasa, cada cuota lleva su capital e interés (como el banco). Sin tasa, cada cuota es el valor dividido entre las cuotas. Con el día de corte y el de pago, la app sabe en qué mes cae la primera cuota.</p>' +
+      '<label class="check"><input type="checkbox" name="pagadas" checked><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>Marcar como pagadas las cuotas con fecha anterior a hoy</label>' +
+      '<div id="lt-prev" class="lote-prev" aria-live="polite"></div>' +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form"><button type="submit" class="btn grande" id="lt-crear" disabled>Crear compras</button></div></form></div>';
+  }
+  function datosLote(f) {
+    const nombre = f.elements.tarjeta.value;
+    const cfg = Object.assign({}, tjDe(nombre) || { nombre }, { diaPago: Number(f.elements.diaPago.value) || 0, diaCorte: Number(f.elements.diaCorte.value) || 0 });
+    const tasa = leerTasa(f.elements.tasaEA.value);
+    const filas = leerLineasCompras(f.elements.texto.value).map((x) => Object.assign(x, { repetida: !x.error && yaEstaLote(nombre, x) }));
+    return { nombre, cfg, tasa, filas, buenas: filas.filter((x) => !x.error && !x.repetida) };
+  }
+  function mostrarLote() {
+    const f = document.getElementById('form-lote');
+    if (!f) return;
+    const d = datosLote(f);
+    const prev = document.getElementById('lt-prev');
+    const btn = document.getElementById('lt-crear');
+    if (!d.filas.length) { prev.innerHTML = ''; btn.disabled = true; btn.textContent = 'Crear compras'; return; }
+    const hoy = F.hoyIso();
+    let total = 0, pendiente = 0, cuotaMes = 0;
+    const mes = hoy.slice(0, 7);
+    const li = d.filas.map((x) => {
+      if (x.error || x.repetida) return '<li class="mal"><span class="crece"><span>Línea ' + x.linea + ': ' + h(x.texto) + '</span><span class="meta">' + (x.repetida ? 'Ya está en la app, no se vuelve a crear' : 'No entendí la ' + (x.error === 'sin fecha' ? 'fecha' : x.error === 'sin valor' ? 'el valor' : 'cantidad de cuotas')) + '</span></span></li>';
+      const p = planLote(x, d.cfg, d.tasa);
+      const pagadas = f.elements.pagadas.checked ? p.cuotas.filter((c) => c.fecha < hoy).length : 0;
+      total += x.valor;
+      pendiente += p.cuotas.slice(pagadas).reduce((s2, c) => s2 + (p.conInteres ? c.capital : c.monto), 0);
+      cuotaMes += p.cuotas.filter((c) => c.fecha.slice(0, 7) === mes).reduce((s2, c) => s2 + c.monto, 0);
+      return '<li><span class="crece"><span>' + h(x.desc) + ' · ' + F.corta(x.fecha) + ' ' + x.fecha.slice(0, 4) + '</span><span class="meta">' + x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas') + ' de ' + F.dinero(p.cuotas[0].monto) + (p.conInteres ? ' (con interés)' : '') + ' · primera ' + F.corta(p.primera) + (pagadas ? ' · ' + pagadas + (pagadas === 1 ? ' pagada' : ' pagadas') : '') + '</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
+    }).join('');
+    prev.innerHTML = '<ul class="lista-tj">' + li + '</ul>' +
+      (d.buenas.length ? '<p class="ayuda-campo">' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + ' por ' + F.dinero(total) + ' · saldo pendiente ' + F.dinero(pendiente) + ' · cuotas de este mes ' + F.dinero(cuotaMes) + '</p>' : '');
+    btn.disabled = !d.buenas.length;
+    btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') : 'Crear compras';
+  }
+  function guardarLote(f, fd, err) {
+    const d = datosLote(f);
+    if (!d.buenas.length) { err.textContent = 'No hay compras nuevas para crear.'; return; }
+    if (d.tasa < 0 || d.tasa > 200) { err.textContent = 'Revisa la tasa E.A.'; return; }
+    // Lo que se escribió de la tarjeta (tasa, día de pago y corte) queda guardado para la próxima vez.
+    const cfg = Object.assign({}, tjDe(d.nombre) || { nombre: d.nombre }, { diaPago: d.cfg.diaPago, diaCorte: d.cfg.diaCorte, tasaEA: d.tasa });
+    S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, d.nombre)).concat([cfg]));
+    const hoy = F.hoyIso();
+    const marcar = !!fd.get('pagadas');
+    const cat = categorias().includes('Deudas') ? 'Deudas' : 'Otros';
+    d.buenas.forEach((x) => {
+      const p = planLote(x, d.cfg, d.tasa);
+      const id = S.nuevoId();
+      const nombre = x.desc + ' ' + F.corta(x.fecha);
+      const comun = {
+        plan: id, planNombre: nombre, contraparte: cfg.nombre, cuotas: x.cuotas, planTotal: x.valor, fechaCompra: x.fecha,
+        avisos: '3,1,0', recurrente: false, categoria: cat, planFrecuencia: 'mensual',
+        tasaEA: p.conInteres ? d.tasa : 0, saldoInt: p.conInteres ? x.valor : 0, fianza: 0, calcular: p.conInteres ? 'cuota' : '', intDesde: p.conInteres ? x.fecha : '',
+      };
+      p.cuotas.forEach((c, i) => {
+        const pagada = marcar && c.fecha < hoy;
+        S.upsert('pago', Object.assign({}, comun, {
+          id: id + '-' + (i + 1), cuota: i + 1, concepto: nombre + ' · cuota ' + (i + 1) + ' de ' + x.cuotas,
+          fecha: c.fecha, dia: F.aFecha(c.fecha).getDate(), monto: c.monto, capital: c.capital, interes: c.interes, fianzaCuota: 0,
+          pagado: pagada, pagadoEl: pagada ? c.fecha : '',
+        }));
+      });
+    });
+    location.hash = '#/tarjeta/' + encodeURIComponent(cfg.nombre);
+    toast(d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas'));
   }
   function tarjetasUsadas() {
     return Array.from(new Set(pagos().filter((p) => p.plan && p.contraparte && tipoPlan(p) === 'compra').map((p) => p.contraparte))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -1495,6 +1648,7 @@
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
     if (a === 'cuotas') return { vista: 'cuotas', seccion: 'pagos' };
     if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'pagos' };
+    if (a === 'tarjeta' && partes[2] === 'pegar') return { vista: 'form-lote', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'tarjeta' && partes[2] === 'editar') return { vista: 'form-tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'tarjeta') return { vista: 'tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'plan' && b === 'nuevo') return { vista: 'form-plan', tipo: ['prestamo', 'deuda'].includes(partes[2]) ? partes[2] : 'compra', id: null, vinculo: decodeURIComponent(partes[3] || ''), seccion: 'pagos' };
@@ -1536,6 +1690,7 @@
       case 'cuotas': html = vistaCuotas(); break;
       case 'tarjeta': html = vistaTarjeta(r.nombre); break;
       case 'form-tarjeta': html = vistaFormTarjeta(r.nombre); break;
+      case 'form-lote': html = vistaLote(r.nombre); break;
       case 'plan': html = vistaPlan(r.id); break;
       case 'form-plan': html = vistaFormPlan(r.id, r.tipo, r.vinculo); break;
       case 'ajustes': html = vistaAjustes(); break;
@@ -1552,6 +1707,7 @@
     actualizarMarco(r);
     activarKanban();
     if (r.vista === 'form-plan') mostrarCalculoIntereses();
+    if (r.vista === 'form-lote') mostrarLote();
     if (r.vista === 'form-tarea') pintarListas();
   }
 
@@ -1569,7 +1725,7 @@
     }
     const es = $vista.querySelector('.estado-sync');
     if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
-    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta' };
+    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };
     document.title = (titulos[r.vista] || 'Hoy') + ' · Mis tareas';
   }
 
@@ -1643,6 +1799,7 @@
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
     }
     if (t.closest && t.closest('#form-plan')) mostrarCalculoIntereses();
+    if (t.closest && t.closest('#form-lote')) mostrarLote();
     if (t.id === 'p-monto') {
       const n = F.leerMonto(t.value);
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
@@ -1757,6 +1914,8 @@
       guardarPlan(f, fd, err);
     } else if (formId === 'form-tarjeta') {
       guardarTarjeta(f, fd, err);
+    } else if (formId === 'form-lote') {
+      guardarLote(f, fd, err);
     } else if (formId === 'form-minimo') {
       guardarMinimo(fd);
     } else if (formId === 'form-ajustes') {

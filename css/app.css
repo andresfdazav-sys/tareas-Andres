@@ -548,3 +548,10 @@ section.vinculo p { flex: 1 1 220px; margin: 0; }
 .aviso-tj.ok { background: var(--ok-fondo); color: var(--ok); }
 .aviso-tj.mal { background: var(--urgente-fondo); color: var(--urgente-texto); display: block; }
 .aviso-tj svg { flex: none; margin-top: 2px; }
+
+/* Pegar lista de compras */
+.btn.ancho { display: block; width: 100%; text-align: center; margin: 4px 0 12px; }
+textarea.campo { height: auto; padding: 12px 14px; min-height: 160px; resize: vertical; line-height: 1.4; font-family: inherit; }
+.ayuda code { font-size: 12px; background: var(--borde); padding: 1px 6px; border-radius: 6px; }
+.lote-prev .lista-tj li.mal { background: var(--urgente-fondo); color: var(--urgente-texto); }
+.lote-prev .lista-tj li > .crece { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
