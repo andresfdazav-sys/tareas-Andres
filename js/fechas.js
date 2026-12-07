@@ -41,7 +41,8 @@
 
   function dinero(n) {
     const v = Math.round(Number(n) || 0);
-    return '$ ' + v.toLocaleString('es-CO', { maximumFractionDigits: 0 }).replace(/,/g, '.');
+    // Espacio que no se parte: el "$" nunca queda solo al final de una línea.
+    return '$\u00A0' + v.toLocaleString('es-CO', { maximumFractionDigits: 0 }).replace(/,/g, '.');
   }
   function leerMonto(txt) { return Number(String(txt).replace(/[^\d]/g, '')) || 0; }
 
