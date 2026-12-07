@@ -17,6 +17,8 @@
     pagosCat: '', // '' = todas las categorías
     calMes: null,
     calDia: null,
+    tjMes: null, // mes del extracto que se mira en una tarjeta
+    tjPre: '', // tarjeta ya elegida al agregar una compra desde la tarjeta
   };
 
   // ---------- utilidades ----------
@@ -617,19 +619,16 @@
     const deudas = planes('deuda').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
     const deActivas = deudas.filter((x) => x.falta > 0), deTerminadas = deudas.filter((x) => x.falta <= 0);
     const prestamos = planes('prestamo').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
-    // Lo que se paga de cada tarjeta este mes.
-    const mes = F.hoyIso().slice(0, 7);
-    const porTarjeta = {};
-    compras.forEach((x) => x.l.filter((c) => c.fecha.slice(0, 7) === mes).forEach((c) => { const k = x.contraparte || 'Sin tarjeta'; porTarjeta[k] = (porTarjeta[k] || 0) + Number(c.monto || 0); }));
-    const tarjetas = Object.keys(porTarjeta).sort((a, b) => porTarjeta[b] - porTarjeta[a]);
+    const tarjetas = nombresTarjetas().map((n) => infoTarjeta(n));
     const activas = compras.filter((x) => x.falta > 0), terminadas = compras.filter((x) => x.falta <= 0);
     const prActivos = prestamos.filter((x) => x.falta > 0), prTerminados = prestamos.filter((x) => x.falta <= 0);
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab-form"><a href="#/pagos" class="enlace">Pagos</a><h1>Cuotas y préstamos</h1><span class="relleno"></span></header>' +
       '<div class="totales"><div><p>Debes en cuotas y préstamos</p><strong class="t-urgente">' + F.dinero(activas.concat(deActivas).reduce((s, x) => s + x.falta, 0)) + '</strong></div>' +
       '<div><p>Te deben</p><strong class="t-ok">' + F.dinero(prActivos.reduce((s, x) => s + x.falta, 0)) + '</strong></div></div>' +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Tarjetas de crédito</h2><a href="#/tarjeta/nueva">+ Agregar</a></div>' +
+      '<div class="por-cat">' + (tarjetas.length ? tarjetas.map(filaTarjeta).join('') : vacio('Agrega tus tarjetas para ver el cupo y revisar el pago mínimo.')) + '</div></section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras a cuotas</h2><a href="#/plan/nuevo/compra">+ Agregar</a></div>' +
-      (tarjetas.length ? '<p class="ayuda">Este mes: ' + tarjetas.map((t) => h(t) + ' ' + F.dinero(porTarjeta[t])).join(' · ') + '</p>' : '') +
       '<div class="por-cat">' + (activas.length ? activas.map(filaPlan).join('') : vacio('No tienes compras a cuotas pendientes.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaPlan).join('') + '</div></details>' : '') +
       '</section>' +
@@ -742,6 +741,139 @@
       '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-plan" data-id="' + h(id) + '">Eliminar ' + (prestamo || deuda ? 'préstamo' : 'compra') + '</button></div>' +
       '</div>';
   }
+
+  // ---------- Tarjetas de crédito ----------
+  // Cada tarjeta guarda su cupo, el día de pago y el pago mínimo de cada extracto (por mes).
+  // Las compras a cuotas se enlazan por el nombre de la tarjeta (contraparte).
+  const tjConfig = () => (Array.isArray(st.tarjetas) ? st.tarjetas : []);
+  const mismaTj = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const tjDe = (nombre) => tjConfig().find((t) => mismaTj(t.nombre, nombre)) || null;
+  function nombresTarjetas() {
+    const l = tjConfig().map((t) => t.nombre);
+    tarjetasUsadas().forEach((n) => { if (!l.some((x) => mismaTj(x, n))) l.push(n); });
+    return l.sort((a, b) => a.localeCompare(b, 'es'));
+  }
+  const comprasDeTarjeta = (nombre) => planes('compra').filter((x) => mismaTj(x.contraparte, nombre));
+  // Lo que una compra ocupa del cupo: el capital pendiente si tiene intereses; si no, lo que falta de las cuotas.
+  function usadoCompra(x) {
+    const f = Number(x.l[0].tasaEA) ? finanzasPlan(x) : null;
+    return f && f.tieneInt ? f.capitalPendiente : x.falta;
+  }
+  const TOLERANCIA_MINIMO = 1000; // diferencias de redondeo del banco
+  function infoTarjeta(nombre, mes) {
+    const cfg = tjDe(nombre) || { nombre };
+    const compras = comprasDeTarjeta(nombre);
+    const pend = [];
+    compras.forEach((x) => x.l.forEach((c) => { if (!c.pagado) pend.push(c.fecha); }));
+    pend.sort();
+    // El extracto que toca revisar: el de la próxima cuota por pagar (o el de este mes).
+    mes = mes || (pend.length ? pend[0].slice(0, 7) : F.hoyIso().slice(0, 7));
+    const cuotasMes = [];
+    compras.forEach((x) => x.l.forEach((c) => { if (c.fecha.slice(0, 7) === mes) cuotasMes.push(c); }));
+    cuotasMes.sort(porFecha('fecha'));
+    const sumaMes = sumaMontos(cuotasMes);
+    const ext = (cfg.extractos || {})[mes];
+    const minimo = ext ? Number(ext.minimo) || 0 : 0;
+    const dif = minimo ? minimo - sumaMes : 0;
+    const usado = compras.filter((x) => x.falta > 0).reduce((s2, x) => s2 + usadoCompra(x), 0);
+    const cupo = Number(cfg.cupo) || 0;
+    return {
+      nombre: cfg.nombre || nombre, cfg, compras, mes, cuotasMes, sumaMes, minimo, dif,
+      cuadra: minimo ? Math.abs(dif) <= TOLERANCIA_MINIMO : null, usado, cupo, disponible: cupo ? cupo - usado : null,
+    };
+  }
+  const textoMes = (mes) => { const [a, m] = mes.split('-').map(Number); return F.mesAnio(a, m - 1); };
+  function filaTarjeta(t) {
+    const pct = t.cupo ? Math.min(100, Math.round(t.usado / t.cupo * 100)) : 0;
+    const mesTj = F.MESES[Number(t.mes.slice(5)) - 1];
+    const estado = t.cuadra === true ? 'el mínimo de ' + mesTj + ' cuadra'
+      : t.cuadra === false ? 'el mínimo de ' + mesTj + ' no cuadra por ' + F.dinero(Math.abs(t.dif))
+        : t.cuotasMes.length ? 'falta el pago mínimo de ' + mesTj : '';
+    return '<button type="button" class="fila-plan' + (t.cuadra === false ? ' alerta' : '') + '" data-accion="ver-tarjeta" data-valor="' + h(t.nombre) + '">' +
+      '<span class="fila-cat-cab"><span class="crece">' + h(t.nombre) + '</span><strong>' + (t.cupo ? 'Disponible ' + F.dinero(t.disponible) : 'Usado ' + F.dinero(t.usado)) + '</strong></span>' +
+      (t.cupo ? '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' : '') +
+      '<span class="meta">' + (t.cupo ? 'Cupo ' + F.dinero(t.cupo) + ' · ' : 'Sin cupo anotado · ') + 'cuotas de ' + mesTj + ' ' + F.dinero(t.sumaMes) +
+      (estado ? ' · <span class="' + (t.cuadra === false ? 't-urgente' : t.cuadra ? 't-ok' : '') + '">' + h(estado) + '</span>' : '') + '</span></button>';
+  }
+  function vistaTarjeta(nombre) {
+    if (!tjDe(nombre) && !tarjetasUsadas().some((n) => mismaTj(n, nombre))) return vacioNoEncontrado('#/cuotas');
+    const t = infoTarjeta(nombre, ui.tjMes && mismaTj(ui.tjMes.nombre, nombre) ? ui.tjMes.mes : null);
+    const enc = encodeURIComponent(t.nombre);
+    const pct = t.cupo ? Math.min(100, Math.round(t.usado / t.cupo * 100)) : 0;
+    const activas = t.compras.filter((x) => x.falta > 0), terminadas = t.compras.filter((x) => x.falta <= 0);
+    const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
+    let res = '';
+    if (t.cuadra === true) {
+      res = '<p class="aviso-tj ok">' + icono('check', 16, 2.6) + '<span>Cuadra: el pago mínimo es igual a la suma de tus cuotas' + (t.dif ? ' (diferencia de ' + F.dinero(Math.abs(t.dif)) + ' por redondeo)' : '') + '.</span></p>';
+    } else if (t.cuadra === false && t.dif > 0) {
+      res = '<p class="aviso-tj mal"><strong>No cuadra.</strong> El banco te cobra ' + F.dinero(t.dif) + ' más que la suma de tus cuotas. Puede ser la cuota de manejo, un seguro, intereses o una compra que no has anotado.</p>';
+    } else if (t.cuadra === false) {
+      res = '<p class="aviso-tj mal"><strong>No cuadra.</strong> El banco te cobra ' + F.dinero(-t.dif) + ' menos que la suma de tus cuotas. Revisa si una cuota quedó con otro valor o en otro mes, o si una compra pasa al extracto siguiente por la fecha de corte.</p>';
+    } else if (t.cuotasMes.length) {
+      res = '<p class="ayuda-campo">Escribe el pago mínimo que sale en el extracto y la app revisa que sea igual a la suma de tus cuotas.</p>';
+    }
+    return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
+      '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>' + h(t.nombre) + '</h1><a class="enlace" href="#/tarjeta/' + enc + '/editar">Editar</a></header>' +
+      '<section class="resumen"><div class="resumen-cab"><p>' + (t.cupo ? 'Cupo disponible' : 'Usado en compras a cuotas') + '</p><p>' + (t.cupo ? 'de ' + F.dinero(t.cupo) : '') + '</p></div>' +
+      '<p class="resumen-total">' + F.dinero(t.cupo ? t.disponible : t.usado) + '</p>' +
+      (t.cupo ? '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cupo usado"><div style="width:' + pct + '%"></div></div>' : '') +
+      '<p class="resumen-pie">' + (t.cupo ? 'Usado ' + F.dinero(t.usado) + ' en compras a cuotas' : 'Toca Editar y anota el cupo para ver cuánto te queda') + (Number(t.cfg.diaPago) ? ' · pagas el ' + Number(t.cfg.diaPago) + ' de cada mes' : '') + '</p></section>' +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Extracto de ' + h(textoMes(t.mes)) + '</h2>' +
+      '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
+      '<button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
+      (t.cuotasMes.length ? '<ul class="lista-tj">' + t.cuotasMes.map((c) => '<li' + (c.pagado ? ' class="hecha"' : '') + '><button type="button" class="crece" data-accion="ver-plan" data-id="' + h(c.plan) + '"><span>' + h(c.planNombre) + '</span><span class="meta">Cuota ' + c.cuota + ' de ' + c.cuotas + ' · ' + (c.pagado ? 'pagada' : F.corta(c.fecha)) + '</span></button><strong>' + F.dinero(c.monto) + '</strong></li>').join('') +
+        '<li class="destacada"><span class="crece">Suma de tus cuotas</span><strong>' + F.dinero(t.sumaMes) + '</strong></li></ul>' : vacio('No tienes cuotas de esta tarjeta en ' + textoMes(t.mes).toLowerCase() + '.')) +
+      '<form id="form-minimo" class="formulario fila-minimo" novalidate><input type="hidden" name="tarjeta" value="' + h(t.nombre) + '"><input type="hidden" name="mes" value="' + t.mes + '">' +
+      '<div class="campo-grupo crece"><label class="lbl" for="tj-minimo">Pago mínimo del extracto</label><input id="tj-minimo" name="minimo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(t.minimo)) + '" placeholder="$ 0"></div>' +
+      '<button type="submit" class="btn secundario">Revisar</button></form>' + res + '</section>' +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras en esta tarjeta</h2><a href="#/plan/nuevo/compra" data-accion="compra-tj" data-valor="' + h(t.nombre) + '">+ Agregar</a></div>' +
+      '<div class="por-cat">' + (activas.length ? activas.map(filaPlan).join('') : vacio('No tienes compras a cuotas pendientes en esta tarjeta.')) + '</div>' +
+      (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaPlan).join('') + '</div></details>' : '') +
+      '</section></div>';
+  }
+  function vistaFormTarjeta(nombre) {
+    const cfg = nombre ? (tjDe(nombre) || { nombre }) : {};
+    const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
+    const sinCompras = nombre && !comprasDeTarjeta(nombre).length;
+    return '<div class="pagina form">' + cabForm(nombre ? 'Editar tarjeta' : 'Nueva tarjeta', nombre ? '#/tarjeta/' + encodeURIComponent(nombre) : '#/cuotas') +
+      '<form id="form-tarjeta" class="formulario" novalidate><input type="hidden" name="previo" value="' + h(nombre || '') + '">' +
+      '<div class="campo-grupo"><label class="lbl" for="tj-nombre">Nombre de la tarjeta</label><input id="tj-nombre" name="nombre" class="campo" required maxlength="40" value="' + h(cfg.nombre || '') + '" placeholder="Ej.: Visa Bancolombia"></div>' +
+      '<div class="dos"><div class="campo-grupo"><label class="lbl" for="tj-cupo">Cupo total</label><input id="tj-cupo" name="cupo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(cfg.cupo)) + '" placeholder="$ 0"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="tj-dia">Día de pago <span class="suave">(opcional)</span></label><input id="tj-dia" name="diaPago" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(cfg.diaPago || '') + '"></div></div>' +
+      '<p class="ayuda-campo">El cupo disponible se calcula restando lo que te falta pagar de las compras a cuotas de esta tarjeta.' + (nombre ? ' Si cambias el nombre, sus compras se pasan solas al nuevo nombre.' : '') + '</p>' +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div></form>' +
+      (sinCompras && tjDe(nombre) ? '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-tj" data-valor="' + h(nombre) + '">Eliminar tarjeta</button></div>' : '') +
+      '</div>';
+  }
+  function guardarTarjeta(f, fd, err) {
+    const nombre = String(fd.get('nombre') || '').trim();
+    const previo = String(fd.get('previo') || '');
+    const dia = Number(fd.get('diaPago')) || 0;
+    if (!nombre) { err.textContent = 'Escribe el nombre de la tarjeta.'; f.nombre.focus(); return; }
+    if (dia && (dia < 1 || dia > 31)) { err.textContent = 'El día de pago debe estar entre 1 y 31.'; f.diaPago.focus(); return; }
+    if (!mismaTj(nombre, previo) && nombresTarjetas().some((n) => mismaTj(n, nombre))) { err.textContent = 'Ya tienes una tarjeta con ese nombre.'; f.nombre.focus(); return; }
+    const antes = previo ? tjDe(previo) : null;
+    const nueva = Object.assign({}, antes || {}, { nombre, cupo: F.leerMonto(fd.get('cupo')), diaPago: dia });
+    const lista = tjConfig().filter((t) => !(previo && mismaTj(t.nombre, previo))).concat([nueva]);
+    S.guardarTarjetas(lista);
+    // Cambio de nombre: las compras de la tarjeta se van con ella.
+    if (previo && nombre !== previo) comprasDeTarjeta(previo).forEach((x) => x.l.forEach((c) => S.upsert('pago', Object.assign({}, c, { contraparte: nombre }))));
+    location.hash = '#/tarjeta/' + encodeURIComponent(nombre);
+    toast(previo ? 'Tarjeta actualizada' : 'Tarjeta agregada');
+  }
+  function guardarMinimo(fd) {
+    const nombre = String(fd.get('tarjeta') || ''), mes = String(fd.get('mes') || '');
+    const minimo = F.leerMonto(fd.get('minimo'));
+    const cfg = Object.assign({ nombre }, tjDe(nombre) || {});
+    const ext = Object.assign({}, cfg.extractos || {});
+    if (minimo) ext[mes] = { minimo }; else delete ext[mes];
+    cfg.extractos = ext;
+    S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, nombre)).concat([cfg]));
+    ui.tjMes = { nombre, mes };
+    const t = infoTarjeta(nombre, mes);
+    toast(!minimo ? 'Pago mínimo borrado' : t.cuadra ? 'El pago mínimo cuadra con tus cuotas' : 'El pago mínimo no cuadra: diferencia de ' + F.dinero(Math.abs(t.dif)));
+  }
   function tarjetasUsadas() {
     return Array.from(new Set(pagos().filter((p) => p.plan && p.contraparte).map((p) => p.contraparte))).sort((a, b) => a.localeCompare(b, 'es'));
   }
@@ -773,7 +905,8 @@
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
     const catActual = x ? catDe(p0) : (categorias().includes('Deudas') ? 'Deudas' : 'Otros');
     const opcionesCat = categorias().includes(catActual) ? categorias() : categorias().concat([catActual]);
-    const lista = prestamo ? personasUsadas() : deuda ? acreedoresUsados() : tarjetasUsadas();
+    const lista = prestamo ? personasUsadas() : deuda ? acreedoresUsados() : nombresTarjetas();
+    const tjPre = ui.tjPre || ''; ui.tjPre = '';
     return '<div class="pagina form">' + cabForm(prestamo ? 'Préstamo que hiciste' : deuda ? 'Préstamo que debes' : (x ? 'Editar compra' : 'Compra a cuotas'), x ? '#/plan/' + encodeURIComponent(id) : '#/cuotas') +
       '<form id="form-plan" class="formulario" novalidate>' +
       (deuda
@@ -786,7 +919,7 @@
         ? '<div class="campo-grupo"><label class="lbl" for="pl-quien">' + (p0.vinculo ? '¿Quién te va a reponer?' : '¿A quién le prestaste?') + '</label><input id="pl-quien" name="contraparte" class="campo" required maxlength="60" list="pl-lista" value="' + h(p0.contraparte || '') + '" placeholder="Ej.: Juan Pérez"></div>' +
           '<div class="campo-grupo"><label class="lbl" for="pl-nombre">Para qué <span class="suave">(opcional)</span></label><input id="pl-nombre" name="nombre" class="campo" maxlength="80" value="' + h(x ? (x.nombre !== x.contraparte ? x.nombre : '') : (p0.planNombre || '')) + '" placeholder="Ej.: Arreglo de la moto"></div>'
         : '<div class="campo-grupo"><label class="lbl" for="pl-nombre">¿Qué compraste?</label><input id="pl-nombre" name="nombre" class="campo" required maxlength="80" value="' + h(x ? x.nombre : '') + '" placeholder="Ej.: Nevera"></div>' +
-          '<div class="campo-grupo"><label class="lbl" for="pl-quien">Tarjeta</label><input id="pl-quien" name="contraparte" class="campo" maxlength="40" list="pl-lista" value="' + h(x ? x.contraparte : '') + '" placeholder="Ej.: Visa Bancolombia"></div>') +
+          '<div class="campo-grupo"><label class="lbl" for="pl-quien">Tarjeta</label><input id="pl-quien" name="contraparte" class="campo" maxlength="40" list="pl-lista" value="' + h(x ? x.contraparte : tjPre) + '" placeholder="Ej.: Visa Bancolombia"></div>') +
       '<datalist id="pl-lista">' + lista.map((t) => '<option value="' + h(t) + '">').join('') + '</datalist>' +
       '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : deuda ? '¿Cuánto te prestaron? <span class="suave">(opcional)</span>' : 'Valor de la compra <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
@@ -1357,6 +1490,9 @@
     const [a, b] = partes;
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
     if (a === 'cuotas') return { vista: 'cuotas', seccion: 'pagos' };
+    if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'pagos' };
+    if (a === 'tarjeta' && partes[2] === 'editar') return { vista: 'form-tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
+    if (a === 'tarjeta') return { vista: 'tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'plan' && b === 'nuevo') return { vista: 'form-plan', tipo: ['prestamo', 'deuda'].includes(partes[2]) ? partes[2] : 'compra', id: null, vinculo: decodeURIComponent(partes[3] || ''), seccion: 'pagos' };
     if (a === 'plan' && partes[2] === 'editar') return { vista: 'form-plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'plan') return { vista: 'plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
@@ -1385,6 +1521,7 @@
       actualizarMarco(r);
       return;
     }
+    const minimoEscrito = ultimaVista === location.hash && document.getElementById('tj-minimo') ? document.getElementById('tj-minimo').value : null;
     let html;
     switch (r.vista) {
       case 'laboral': html = vistaLaboral(); break;
@@ -1393,12 +1530,15 @@
       case 'form-tarea': html = vistaFormTarea(r.id); break;
       case 'form-pago': html = vistaFormPago(r.id); break;
       case 'cuotas': html = vistaCuotas(); break;
+      case 'tarjeta': html = vistaTarjeta(r.nombre); break;
+      case 'form-tarjeta': html = vistaFormTarjeta(r.nombre); break;
       case 'plan': html = vistaPlan(r.id); break;
       case 'form-plan': html = vistaFormPlan(r.id, r.tipo, r.vinculo); break;
       case 'ajustes': html = vistaAjustes(); break;
       default: html = vistaHoy();
     }
     $vista.innerHTML = html;
+    if (minimoEscrito !== null && document.getElementById('tj-minimo')) document.getElementById('tj-minimo').value = minimoEscrito;
     if (ultimaVista !== location.hash) { window.scrollTo(0, 0); $vista.scrollTop = 0; }
     ultimaVista = location.hash;
     if (enfocado) {
@@ -1425,7 +1565,7 @@
     }
     const es = $vista.querySelector('.estado-sync');
     if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
-    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas' };
+    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta' };
     document.title = (titulos[r.vista] || 'Hoy') + ' · Mis tareas';
   }
 
@@ -1439,6 +1579,10 @@
     switch (acc) {
       case 'editar-tarea': location.hash = '#/tarea/' + encodeURIComponent(id); break;
       case 'ver-plan': location.hash = '#/plan/' + encodeURIComponent(id); break;
+      case 'ver-tarjeta': location.hash = '#/tarjeta/' + encodeURIComponent(valor); break;
+      case 'mes-tj': { const [a2, m2] = el.getAttribute('data-mes').split('-').map(Number); const d = new Date(a2, m2 - 1 + Number(valor), 1); ui.tjMes = { nombre: id, mes: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') }; render(); break; }
+      case 'compra-tj': ui.tjPre = valor; location.hash = '#/plan/nuevo/compra'; break;
+      case 'borrar-tj': if (confirmarBorrado(el)) { S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, valor))); location.hash = '#/cuotas'; toast('Tarjeta eliminada'); } break;
       case 'borrar-plan': if (confirmarBorrado(el)) {
         todos().filter((x) => x.vinculo === id).forEach((x) => S.upsert('pago', Object.assign({}, x, { vinculo: '' })));
         cuotasDe(id).forEach((x) => S.eliminar('pago', x.id)); location.hash = '#/cuotas'; toast('Eliminado'); } break;
@@ -1607,6 +1751,10 @@
       location.hash = '#/pagos';
     } else if (formId === 'form-plan') {
       guardarPlan(f, fd, err);
+    } else if (formId === 'form-tarjeta') {
+      guardarTarjeta(f, fd, err);
+    } else if (formId === 'form-minimo') {
+      guardarMinimo(fd);
     } else if (formId === 'form-ajustes') {
       const q = [Number(fd.get('q1')), Number(fd.get('q2'))].filter((x) => x >= 1 && x <= 31);
       if (Number(fd.get('q1')) && !q.includes(Number(fd.get('q1')))) { err.textContent = 'La quincena debe ser un día entre 1 y 31.'; return; }
@@ -1619,7 +1767,7 @@
   });
 
   function exportar() {
-    const blob = new Blob([JSON.stringify(st.datos, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(Object.assign({}, st.datos, { tarjetas: tjConfig() }), null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'mis-tareas-' + F.hoyIso() + '.json';
@@ -1632,6 +1780,7 @@
       try {
         const d = JSON.parse(lector.result);
         if (!Array.isArray(d.tareas) || !Array.isArray(d.pagos)) throw new Error('formato');
+        if (Array.isArray(d.tarjetas)) S.guardarTarjetas(d.tarjetas);
         S.reemplazarTodo(d)
           .then(() => toast('Copia restaurada: ' + d.tareas.length + ' tareas y ' + d.pagos.length + ' pagos'))
           .catch((e) => toast('No se pudo restaurar: ' + e.message));
