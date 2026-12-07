@@ -906,17 +906,23 @@
       else if ((m = linea.match(/\b([a-záéíóú]{3,})\.?\s+(\d{1,2})(?:,?\s+(?:de\s+)?(\d{4}))?\b/i)) && MES_IDX[m[1].slice(0, 3).toLowerCase()] !== undefined) fecha = fechaSinAnio(MES_IDX[m[1].slice(0, 3).toLowerCase()], +m[2], m[3] ? +m[3] : anioCtx, hoy);
       else if ((m = linea.match(/\b(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3,})\.?(?:,?\s+(?:de\s+)?(\d{4}))?\b/i)) && MES_IDX[m[2].slice(0, 3).toLowerCase()] !== undefined) fecha = fechaSinAnio(MES_IDX[m[2].slice(0, 3).toLowerCase()], +m[1], m[3] ? +m[3] : anioCtx, hoy);
       if (m && fecha) linea = linea.replace(m[0], ' ');
-      let cuotas = 0;
-      if ((m = linea.match(/\b(\d{1,3})\s*cuotas?\b/i)) || (m = linea.match(/\b[xX]\s*(\d{1,3})\b/))) { cuotas = +m[1]; linea = linea.replace(m[0], ' '); }
+      let cuotas = 0, cuotaActual = 0;
+      if ((m = linea.match(/\bcuotas?\s*(\d{1,3})\s*(?:\/|de)\s*(\d{1,3})\b/i)) || (m = linea.match(/(?:^|[\s;,\t])(\d{1,3})\s*\/\s*(\d{1,3})(?=[\s;,\t]|$)/))) {
+        if (+m[1] >= 1 && +m[1] <= +m[2] && +m[2] <= 120) { cuotaActual = +m[1]; cuotas = +m[2]; linea = linea.replace(m[0], ' '); }
+      }
+      if (cuotas) { /* ya está */ } else if ((m = linea.match(/\b(\d{1,3})\s*cuotas?\b/i)) || (m = linea.match(/\b[xX]\s*(\d{1,3})\b/))) { cuotas = +m[1]; linea = linea.replace(m[0], ' '); }
       // Valor: el número con puntos de miles o con "$"; si no, el número más grande.
       let valor = 0;
-      const nums = linea.match(/\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$\s*\d+|\b\d{4,}\b/g) || [];
+      // Primero los valores con formato de plata; un número suelto (p. ej. de autorización) solo si no hay otro.
+      let nums = linea.match(/\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$\s*\d+/g) || [];
+      if (!nums.length) nums = linea.match(/\b\d{4,}\b/g) || [];
       nums.forEach((t) => { const v = F.leerMonto(t.replace(/,\d{1,2}$/, '')); if (v > valor) { valor = v; m = t; } });
       if (valor) linea = linea.replace(m, ' ');
       if (!cuotas) { const c = linea.match(/(?:^|[\s;,\t])(\d{1,3})(?=[\s;,\t]*$)/); if (c && +c[1] >= 1 && +c[1] <= 120) { cuotas = +c[1]; linea = linea.replace(new RegExp(c[1] + '(?=[\\s;,\\t]*$)'), ' '); } }
-      const desc = linea.replace(/[-–$;|\t]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[,.\s]+|[,.\s]+$/g, '');
+      // Lo que queda es la descripción, sin números sueltos (autorizaciones, saldos).
+      const desc = linea.replace(/\$?\s*-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?/g, ' ').replace(/(^|\s)[\d.,]+(?=\s|$)/g, ' ').replace(/[-–$;|\t]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[,.\s]+|[,.\s]+$/g, '');
       const err = !fecha ? 'sin fecha' : !valor ? 'sin valor' : (cuotas < 0 || cuotas > 120) ? 'cuotas' : '';
-      res.push({ linea: i + 1, texto: linea0.trim(), fecha, valor, cuotas: cuotas || 1, desc: desc ? desc.charAt(0).toUpperCase() + desc.slice(1).toLowerCase() : 'Compra', error: err });
+      res.push({ linea: i + 1, texto: linea0.trim(), fecha, valor, cuotas: cuotas || 1, cuotaActual, desc: desc ? desc.charAt(0).toUpperCase() + desc.slice(1).toLowerCase() : 'Compra', error: err });
     });
     return res;
   }
@@ -941,7 +947,8 @@
     return pago;
   }
   function planLote(x, cfg, tasa) {
-    const primera = primeraCuotaTarjeta(x.fecha, cfg);
+    // "Cuota 3/30" en un extracto que se paga el 5 dic: la cuota 1 fue el 5 oct.
+    const primera = x.cuotaActual && cfg.fext ? F.sumarMeses(cfg.fext, -(x.cuotaActual - 1), F.aFecha(cfg.fext).getDate()) : primeraCuotaTarjeta(x.fecha, cfg);
     const am = tasa && x.cuotas > 1 ? amortizar(x.valor, tasa, 0, { n: x.cuotas }) : null;
     const filas = am && !am.error ? am.filas : null;
     const base = Math.round(x.valor / x.cuotas);
@@ -959,6 +966,11 @@
     return '<div class="pagina form">' + cabForm('Pegar compras', '#/tarjeta/' + encodeURIComponent(nombre)) +
       '<form id="form-lote" class="formulario" novalidate><input type="hidden" name="tarjeta" value="' + h(nombre) + '">' +
       '<p class="ayuda">Pega o escribe una compra por línea con su fecha, su valor y sus cuotas, como salen en la app del banco. Ejemplo:<br><code>19/06/2026; Compra nacional; 29.930; 30</code><br><code>Junio 09 · Mercado · $ 284.000 · 30 cuotas</code></p>' +
+      '<div class="subir-ext"><label class="btn secundario ancho" for="lt-archivo">' + icono('arriba', 18) + ' Subir extracto (PDF)</label><input id="lt-archivo" type="file" accept="application/pdf,.pdf,.txt,.csv,text/plain,text/csv" class="oculto">' +
+      '<div id="lt-clave-box" class="fila-minimo" hidden><div class="campo-grupo crece"><label class="lbl" for="lt-clave">Clave del PDF</label><input id="lt-clave" type="password" class="campo" autocomplete="off" placeholder="Muchos bancos usan tu cédula"></div><button type="button" class="btn secundario" data-accion="abrir-pdf">Abrir</button></div>' +
+      '<div id="lt-ext" aria-live="polite"></div>' +
+      '<input type="hidden" name="fext" id="lt-fext"><input type="hidden" name="minExt" id="lt-min"><input type="hidden" name="cupoExt" id="lt-cupo"></div>' +
+      '<p class="ayuda-campo">El extracto se lee en este dispositivo; no se sube a ningún lado. Lo que la app encuentre queda abajo para que lo revises antes de crear.</p>' +
       '<div class="campo-grupo"><label class="lbl" for="lt-texto">Compras de ' + h(cfg.nombre || nombre) + '</label><textarea id="lt-texto" name="texto" class="campo" rows="8" placeholder="19/06/2026; Compra nacional; 29.930; 30"></textarea></div>' +
       '<div class="dos"><div class="campo-grupo"><label class="lbl" for="lt-tasa">Tasa E.A. % <span class="suave">(opcional)</span></label><input id="lt-tasa" name="tasaEA" class="campo" inputmode="decimal" autocomplete="off" value="' + h(cfg.tasaEA ? String(cfg.tasaEA).replace('.', ',') : '') + '" placeholder="Ej.: 28,5"></div>' +
       '<div class="campo-grupo"><label class="lbl" for="lt-dia">Día de pago</label><input id="lt-dia" name="diaPago" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(cfg.diaPago || '') + '"></div></div>' +
@@ -971,7 +983,7 @@
   }
   function datosLote(f) {
     const nombre = f.elements.tarjeta.value;
-    const cfg = Object.assign({}, tjDe(nombre) || { nombre }, { diaPago: Number(f.elements.diaPago.value) || 0, diaCorte: Number(f.elements.diaCorte.value) || 0 });
+    const cfg = Object.assign({}, tjDe(nombre) || { nombre }, { diaPago: Number(f.elements.diaPago.value) || 0, diaCorte: Number(f.elements.diaCorte.value) || 0, fext: f.elements.fext.value || '' });
     const tasa = leerTasa(f.elements.tasaEA.value);
     const filas = leerLineasCompras(f.elements.texto.value).map((x) => Object.assign(x, { repetida: !x.error && yaEstaLote(nombre, x) }));
     return { nombre, cfg, tasa, filas, buenas: filas.filter((x) => !x.error && !x.repetida) };
@@ -982,7 +994,8 @@
     const d = datosLote(f);
     const prev = document.getElementById('lt-prev');
     const btn = document.getElementById('lt-crear');
-    if (!d.filas.length) { prev.innerHTML = ''; btn.disabled = true; btn.textContent = 'Crear compras'; return; }
+    const conExt = !!(f.elements.minExt.value || f.elements.cupoExt.value);
+    if (!d.filas.length) { prev.innerHTML = ''; btn.disabled = !conExt; btn.textContent = conExt ? 'Guardar datos del extracto' : 'Crear compras'; return; }
     const hoy = F.hoyIso();
     let total = 0, pendiente = 0, cuotaMes = 0;
     const mes = hoy.slice(0, 7);
@@ -997,15 +1010,19 @@
     }).join('');
     prev.innerHTML = '<ul class="lista-tj">' + li + '</ul>' +
       (d.buenas.length ? '<p class="ayuda-campo">' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + ' por ' + F.dinero(total) + ' · saldo pendiente ' + F.dinero(pendiente) + ' · cuotas de este mes ' + F.dinero(cuotaMes) + '</p>' : '');
-    btn.disabled = !d.buenas.length;
-    btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') : 'Crear compras';
+    btn.disabled = !d.buenas.length && !conExt;
+    btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') : conExt ? 'Guardar datos del extracto' : 'Crear compras';
   }
   function guardarLote(f, fd, err) {
     const d = datosLote(f);
-    if (!d.buenas.length) { err.textContent = 'No hay compras nuevas para crear.'; return; }
+    const minExt = F.leerMonto(fd.get('minExt')), cupoExt = F.leerMonto(fd.get('cupoExt')), fext = String(fd.get('fext') || '');
+    const usarExt = !!fd.get('guardarExt') && (minExt || cupoExt);
+    if (!d.buenas.length && !usarExt) { err.textContent = 'No hay compras nuevas para crear.'; return; }
     if (d.tasa < 0 || d.tasa > 200) { err.textContent = 'Revisa la tasa E.A.'; return; }
     // Lo que se escribió de la tarjeta (tasa, día de pago y corte) queda guardado para la próxima vez.
     const cfg = Object.assign({}, tjDe(d.nombre) || { nombre: d.nombre }, { diaPago: d.cfg.diaPago, diaCorte: d.cfg.diaCorte, tasaEA: d.tasa });
+    if (usarExt && cupoExt) cfg.cupo = cupoExt;
+    if (usarExt && minExt && fext) cfg.extractos = Object.assign({}, cfg.extractos || {}, { [fext.slice(0, 7)]: { minimo: minExt } });
     S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, d.nombre)).concat([cfg]));
     const hoy = F.hoyIso();
     const marcar = !!fd.get('pagadas');
@@ -1028,8 +1045,104 @@
         }));
       });
     });
+    if (usarExt && fext) ui.tjMes = { nombre: cfg.nombre, mes: fext.slice(0, 7) };
     location.hash = '#/tarjeta/' + encodeURIComponent(cfg.nombre);
-    toast(d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas'));
+    toast(d.buenas.length ? d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas') : 'Datos del extracto guardados');
+  }
+
+  // ---------- Leer el extracto (PDF o texto) en el navegador ----------
+  let archivoExt = null;
+  async function textoDePdf(archivo, clave) {
+    const base = document.baseURI;
+    const pdfjs = await import(new URL('lib/pdfjs/pdf.min.mjs', base).href);
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL('lib/pdfjs/pdf.worker.min.mjs', base).href;
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await archivo.arrayBuffer()), password: clave || undefined, isEvalSupported: false }).promise;
+    const lineas = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const pag = await doc.getPage(n);
+      const cont = await pag.getTextContent();
+      // Junta los pedazos de texto que están a la misma altura: así cada fila de la tabla queda en una línea.
+      const filas = [];
+      cont.items.filter((it) => it.str && it.str.trim()).forEach((it) => {
+        const y = it.transform[5], x = it.transform[4];
+        let fila = filas.find((f) => Math.abs(f.y - y) < 3);
+        if (!fila) { fila = { y, partes: [] }; filas.push(fila); }
+        fila.partes.push({ x, t: it.str.trim() });
+      });
+      filas.sort((a, b) => b.y - a.y).forEach((f) => lineas.push(f.partes.sort((a, b) => a.x - b.x).map((p) => p.t).join('  ')));
+    }
+    return lineas;
+  }
+  // Busca un dato del extracto por su nombre: el valor puede estar en la misma línea o en la siguiente.
+  function datoExtracto(lineas, re, tipo) {
+    for (let i = 0; i < lineas.length; i++) {
+      const m = lineas[i].match(re);
+      if (!m) continue;
+      for (const txt of [lineas[i].slice(m.index + m[0].length), lineas[i + 1] || '']) {
+        if (tipo === 'fecha') { const f = leerLineasCompras(txt + ' 1')[0]; if (f && f.fecha) return f.fecha; }
+        if (tipo === 'monto') { const v = txt.match(/\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$\s*\d+/); if (v) return F.leerMonto(v[0].replace(/,\d{1,2}$/, '')); }
+        if (tipo === 'tasa') { const v = txt.match(/(\d{1,3}[.,]\d{1,4})\s*%/); if (v) return leerTasa(v[1]); }
+      }
+    }
+    return 0;
+  }
+  const NO_ES_COMPRA = /\b(pago|pagos|abono|abonos|gracias|inter[eé]s(es)?|cuota de manejo|seguro|iva|gmf|comisi[oó]n|saldo|total|cupo|m[ií]nimo|fecha|per[ií]odo|tasa)\b/i;
+  function leerExtracto(lineas) {
+    const fext = datoExtracto(lineas, /(fecha\s+l[ií]mite(\s+de\s+pago)?|p[aá]guese\s+(antes|hasta)|pagar\s+antes\s+de)/i, 'fecha');
+    const corte = datoExtracto(lineas, /(fecha\s+(de\s+)?corte|corte\s+(de\s+)?facturaci[oó]n)/i, 'fecha');
+    const minimo = datoExtracto(lineas, /pago\s+m[ií]nimo/i, 'monto');
+    const cupo = datoExtracto(lineas, /cupo\s+(total|asignado|aprobado)/i, 'monto');
+    const saldo = datoExtracto(lineas, /(pago\s+total|saldo\s+total|deuda\s+total|total\s+a\s+pagar)/i, 'monto');
+    let tasa = datoExtracto(lineas, /tasa[^%\n]{0,40}?(e\.?\s?a\.?|efectiva\s+anual)/i, 'tasa');
+    if (!tasa) { const t = lineas.join(' ').match(/(\d{1,3}[.,]\d{1,4})\s*%\s*(e\.?\s?a\.?|efectiva\s+anual)/i); if (t) tasa = leerTasa(t[1]); }
+    const movs = leerLineasCompras(lineas.filter((l) => !NO_ES_COMPRA.test(l)).join('\n')).filter((x) => !x.error && x.valor >= 1000);
+    const texto = movs.map((x) => F.aTextoUsuario(x.fecha) + '; ' + x.desc + '; ' + x.valor.toLocaleString('es-CO').replace(/,/g, '.') + '; ' + (x.cuotaActual ? 'cuota ' + x.cuotaActual + '/' + x.cuotas : x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas'))).join('\n');
+    return { fext, corte, minimo, cupo, saldo, tasa, movs, texto };
+  }
+  async function cargarExtracto(archivo, clave) {
+    if (archivo) archivoExt = archivo;
+    if (!archivoExt) return;
+    const caja = document.getElementById('lt-ext');
+    const boxClave = document.getElementById('lt-clave-box');
+    caja.innerHTML = '<p class="ayuda-campo">Leyendo el extracto…</p>';
+    let lineas;
+    try {
+      const esPdf = /pdf$/i.test(archivoExt.type) || /\.pdf$/i.test(archivoExt.name);
+      lineas = esPdf ? await textoDePdf(archivoExt, clave) : String(await archivoExt.text()).split(/\r?\n/).map((l) => l.replace(/[;,\t]+/g, '  '));
+    } catch (e) {
+      if (e && e.name === 'PasswordException') {
+        boxClave.hidden = false;
+        caja.innerHTML = '<p class="aviso-tj mal">' + (e.code === 2 ? 'Esa clave no abre el PDF. Intenta otra vez.' : 'El PDF tiene clave. Escríbela y toca Abrir.') + '</p>';
+        document.getElementById('lt-clave').focus();
+      } else {
+        caja.innerHTML = '<p class="aviso-tj mal">No pude leer ese archivo. Si es una foto o un PDF escaneado, pega la lista abajo.</p>';
+      }
+      return;
+    }
+    boxClave.hidden = true;
+    const x = leerExtracto(lineas);
+    const f = document.getElementById('form-lote');
+    if (x.texto) f.elements.texto.value = x.texto;
+    if (x.tasa) f.elements.tasaEA.value = String(x.tasa).replace('.', ',');
+    if (x.fext) f.elements.diaPago.value = F.aFecha(x.fext).getDate();
+    if (x.corte) f.elements.diaCorte.value = F.aFecha(x.corte).getDate();
+    f.elements.fext.value = x.fext || '';
+    f.elements.minExt.value = x.minimo || '';
+    f.elements.cupoExt.value = x.cupo || '';
+    const datos = [
+      x.fext ? 'fecha límite ' + F.corta(x.fext) + ' ' + x.fext.slice(0, 4) : '', x.corte ? 'corte ' + F.corta(x.corte) : '',
+      x.minimo ? 'pago mínimo ' + F.dinero(x.minimo) : '', x.saldo ? 'pago total ' + F.dinero(x.saldo) : '',
+      x.cupo ? 'cupo ' + F.dinero(x.cupo) : '', x.tasa ? 'tasa ' + String(x.tasa).replace('.', ',') + ' % E.A.' : '',
+    ].filter(Boolean);
+    if (!datos.length && !x.movs.length) {
+      caja.innerHTML = '<p class="aviso-tj mal">No encontré datos en el extracto. Si es una foto o un PDF escaneado, pega la lista abajo.</p>';
+      return;
+    }
+    caja.innerHTML = '<div class="aviso-tj ok"><span><strong>Del extracto:</strong> ' + h(datos.join(' · ') || 'sin datos generales') + ' · ' + x.movs.length + (x.movs.length === 1 ? ' movimiento' : ' movimientos') + '.' +
+      (x.fext && !x.movs.some((m) => m.cuotaActual) ? '' : '') + '</span></div>' +
+      (x.minimo || x.cupo ? '<label class="check"><input type="checkbox" name="guardarExt" checked><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>Guardar en la tarjeta ' + (x.minimo ? 'el pago mínimo' + (x.fext ? ' de ' + F.MESES[F.aFecha(x.fext).getMonth()] : '') : '') + (x.minimo && x.cupo ? ' y ' : '') + (x.cupo ? 'el cupo' : '') + '</label>' : '') +
+      (x.minimo && !x.fext ? '<p class="ayuda-campo">No encontré la fecha límite, así que el pago mínimo no se puede guardar en un mes.</p>' : '');
+    mostrarLote();
   }
   function tarjetasUsadas() {
     return Array.from(new Set(pagos().filter((p) => p.plan && p.contraparte && tipoPlan(p) === 'compra').map((p) => p.contraparte))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -1739,6 +1852,7 @@
     switch (acc) {
       case 'editar-tarea': location.hash = '#/tarea/' + encodeURIComponent(id); break;
       case 'ver-plan': location.hash = '#/plan/' + encodeURIComponent(id); break;
+      case 'abrir-pdf': cargarExtracto(null, document.getElementById('lt-clave').value); break;
       case 'ver-tarjeta': location.hash = '#/tarjeta/' + encodeURIComponent(valor); break;
       case 'mes-tj': { const [a2, m2] = el.getAttribute('data-mes').split('-').map(Number); const d = new Date(a2, m2 - 1 + Number(valor), 1); ui.tjMes = { nombre: id, mes: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') }; render(); break; }
       case 'compra-tj': ui.tjPre = valor; location.hash = '#/plan/nuevo/compra'; break;
@@ -1824,6 +1938,7 @@
     if (t.id === 'pl-fecha') rehacerFilasCuotas('primera');
     if (t.id === 'p-fecha' && t.value) document.getElementById('p-rec-ayuda').textContent = 'El día ' + F.aFecha(t.value).getDate() + ' de cada mes';
     if (t.id === 'importar' && t.files && t.files[0]) importar(t.files[0]);
+    if (t.id === 'lt-archivo' && t.files && t.files[0]) cargarExtracto(t.files[0]);
     if (t.dataset && t.dataset.sub && borrador) {
       const x = borrador.subtareas.find((s) => s.id === t.dataset.sub);
       if (x) { x.hecha = t.checked; guardarListas(); }

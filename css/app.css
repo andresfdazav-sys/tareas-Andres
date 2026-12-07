@@ -555,3 +555,6 @@ textarea.campo { height: auto; padding: 12px 14px; min-height: 160px; resize: ve
 .ayuda code { font-size: 12px; background: var(--borde); padding: 1px 6px; border-radius: 6px; }
 .lote-prev .lista-tj li.mal { background: var(--urgente-fondo); color: var(--urgente-texto); }
 .lote-prev .lista-tj li > .crece { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.subir-ext .btn.ancho { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.subir-ext .check { margin-top: 8px; }
+.subir-ext [hidden] { display: none !important; }

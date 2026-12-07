@@ -1,0 +1,2 @@
+pdf.js 6.5.438 (Mozilla, Apache-2.0), build legacy.
+Se usa solo para leer el extracto PDF en el navegador; el archivo no sale del dispositivo.
