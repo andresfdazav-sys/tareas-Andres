@@ -523,3 +523,13 @@ section.vinculo p { flex: 1 1 220px; margin: 0; }
 .intereses > * + * { margin-top: 10px; }
 .calculo { background: var(--primario-claro); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
 .lista-cuotas .crece .meta + .meta { margin-top: 1px; }
+.tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.resumen-credito { margin-top: 14px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 16px; padding: 14px 16px; }
+.resumen-credito ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.resumen-credito li { display: flex; gap: 10px; padding: 7px 0; font-size: 14px; }
+.resumen-credito li + li { border-top: 1px solid var(--borde); }
+.resumen-credito li.destacada strong { color: var(--urgente-texto); }
+.opciones-pago { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
+.opciones-pago > div { background: var(--fondo); border-radius: 12px; padding: 10px 12px; }
+.opciones-pago .grande { font-size: 20px; font-weight: 700; margin: 2px 0; }
+.opciones-pago .meta { font-size: 12px; color: var(--suave); }

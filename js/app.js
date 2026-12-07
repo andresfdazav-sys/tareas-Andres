@@ -660,6 +660,66 @@
       : 'Lo sacaste en ' + h(otro.contraparte) + ': llevas ' + otro.pagadas + ' de ' + otro.cuotas + ' cuotas pagadas' + (otro.falta > 0 ? ' · faltan ' + F.dinero(otro.falta) : '');
     return '<button type="button" class="vinculo" data-accion="ver-plan" data-id="' + h(otro.id) + '"><span class="crece">' + txt + '</span>' + icono('der', 18) + '</button>';
   }
+  // Cuentas del crédito: lo que se ha pagado (lo anotado de la entidad + las cuotas marcadas después),
+  // lo que queda de capital, lo que falta si sigues las cuotas y, aproximado, si pagas todo hoy.
+  function finanzasPlan(x) {
+    const p0 = x.l[0];
+    const conDesglose = x.l.filter((c) => Number(c.interes) || Number(c.capital));
+    const pagadasDesglose = conDesglose.filter((c) => c.pagado);
+    const pend = x.l.filter((c) => !c.pagado);
+    const suma = (l, k) => l.reduce((s2, c) => s2 + Number(c[k] || 0), 0);
+    const r = {
+      original: Number(p0.planTotal) || 0,
+      tieneInt: !!(Number(p0.tasaEA) && Number(p0.saldoInt)),
+      capitalPagado: Number(p0.capPag0 || 0) + suma(pagadasDesglose, 'capital'),
+      interesesPagados: Number(p0.intPag0 || 0) + suma(pagadasDesglose, 'interes'),
+      fianzaPagada: Number(p0.fiaPag0 || 0) + suma(pagadasDesglose, 'fianzaCuota'),
+      pagadoCuotas: suma(x.l.filter((c) => c.pagado), 'monto'),
+      faltaCuotas: suma(pend, 'monto'), faltaInteres: suma(pend, 'interes'), faltaFianza: suma(pend, 'fianzaCuota'), faltaCapital: suma(pend, 'capital'),
+      nPend: pend.length,
+    };
+    r.capitalPendiente = r.tieneInt ? Math.max(0, Number(p0.saldoInt) - suma(pagadasDesglose, 'capital')) : 0;
+    if (r.tieneInt && r.capitalPendiente) {
+      // Interés que se ha ido sumando desde la última fecha de cuota (o desde que lo anotaste) hasta hoy.
+      const hoy = F.hoyIso();
+      const anteriores = x.l.map((c) => c.fecha).filter((f) => f <= hoy).sort();
+      const desde = anteriores.length ? anteriores[anteriores.length - 1] : (p0.intDesde || hoy);
+      const dias = Math.max(0, F.diasHasta(hoy, desde));
+      r.diasInteres = dias;
+      r.interesHoy = Math.round(r.capitalPendiente * (Math.pow(1 + Number(p0.tasaEA) / 100, dias / 365) - 1));
+      r.pagarHoy = r.capitalPendiente + r.interesHoy;
+      r.ahorro = r.faltaCuotas - r.pagarHoy;
+    }
+    return r;
+  }
+  function resumenCredito(x) {
+    const r = finanzasPlan(x);
+    const fila = (t, v, clase) => '<li' + (clase ? ' class="' + clase + '"' : '') + '><span class="crece">' + t + '</span><strong>' + v + '</strong></li>';
+    if (x.tipo === 'prestamo') return '';
+    let html = '<section class="resumen-credito"><h2 class="h-sub">Resumen</h2><ul>';
+    if (r.original) html += fila(x.tipo === 'compra' ? 'Valor de la compra' : 'Te prestaron', F.dinero(r.original));
+    html += fila('Cuotas', x.pagadas + ' de ' + x.cuotas + ' pagadas');
+    if (r.tieneInt) {
+      html += fila('Capital pagado', F.dinero(r.capitalPagado)) + fila('Intereses pagados', F.dinero(r.interesesPagados)) +
+        (r.fianzaPagada ? fila('Fianza pagada', F.dinero(r.fianzaPagada)) : '') +
+        fila('Capital pendiente', F.dinero(r.capitalPendiente), 'destacada');
+    } else {
+      html += fila('Has pagado', F.dinero(r.pagadoCuotas));
+    }
+    html += '</ul>';
+    if (r.nPend) {
+      html += '<div class="opciones-pago"><div><p class="lbl">Si sigues pagando las cuotas</p><p class="grande">' + F.dinero(r.faltaCuotas) + '</p>' +
+        '<p class="meta">' + r.nPend + (r.nPend === 1 ? ' cuota' : ' cuotas') + (r.tieneInt ? ' · capital ' + F.dinero(r.faltaCapital) + ' · intereses ' + F.dinero(r.faltaInteres) + (r.faltaFianza ? ' · fianza ' + F.dinero(r.faltaFianza) : '') : '') + '</p></div>';
+      if (r.pagarHoy) {
+        html += '<div><p class="lbl">Si pagas todo hoy (aprox.)</p><p class="grande">' + F.dinero(r.pagarHoy) + '</p>' +
+          '<p class="meta">Capital ' + F.dinero(r.capitalPendiente) + ' + interés de ' + r.diasInteres + (r.diasInteres === 1 ? ' día' : ' días') + ' ' + F.dinero(r.interesHoy) + (r.ahorro > 0 ? ' · te ahorras unos ' + F.dinero(r.ahorro) : '') + '</p></div>';
+      }
+      html += '</div>' + (r.pagarHoy ? '<p class="ayuda-campo">El valor para pagar todo hoy es un cálculo con la tasa E.A.; la entidad te da el valor exacto.</p>' : '');
+    }
+    if (!r.tieneInt) html += '<p class="ayuda-campo">Para ver capital, intereses y cuánto pagarías si saldas hoy, toca Editar y llena la parte de Intereses.</p>';
+    return html + '</section>';
+  }
+
   function vistaPlan(id) {
     const l = cuotasDe(id);
     if (!l.length) return vacioNoEncontrado('#/cuotas');
@@ -674,7 +734,7 @@
       '<p class="resumen-total">' + F.dinero(x.total) + '</p>' +
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
       '<p class="resumen-pie">' + (x.l.some((c) => c.interes && !c.pagado) ? 'Intereses por pagar ' + F.dinero(x.l.filter((c) => !c.pagado).reduce((s2, c) => s2 + Number(c.interes || 0), 0)) + ' · ' + (p0Tasa(x) ? String(p0Tasa(x)).replace('.', ',') + ' % E.A. · ' : '') : '') + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · última cuota ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : (prestamo ? 'Te pagó todo' : 'Terminaste de pagarla')) + '</p></section>' +
-      (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + cajaVinculo(x) +
+      (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + cajaVinculo(x) + resumenCredito(x) +
       '<ol class="lista-cuotas">' + l.map((c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
         '<span class="num-cuota">' + c.cuota + '</span>' +
         '<span class="crece"><strong>' + F.dinero(c.monto) + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
@@ -705,6 +765,7 @@
     const valorCuota = pend.length ? pend[0].monto : (p0.monto || '');
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
     const primera = x ? p0.fecha : F.hoyIso();
+    const fin = x && x.tipo !== 'prestamo' && Number(p0.tasaEA) ? finanzasPlan(x) : null;
     const proximaPend = x ? (pend.length ? pend.sort(porFecha('fecha'))[0].fecha : l[l.length - 1].fecha) : F.hoyIso();
     const frec = p0.planFrecuencia || 'mensual';
     const filasIniciales = l.map((c) => ({ fecha: c.fecha, pagada: !!c.pagado, fija: !!c.pagado }));
@@ -748,10 +809,16 @@
       (prestamo ? '' : '<details class="intereses"' + (p0.tasaEA ? ' open' : '') + '><summary>Intereses <span class="suave">(opcional)</span></summary>' +
         '<p class="ayuda-campo">Con el saldo y la tasa, la app calcula cuántas cuotas te faltan o el valor de la cuota, y separa capital, interés y fianza.</p>' +
         '<div class="dos">' +
-          '<div class="campo-grupo"><label class="lbl" for="pl-saldo">Saldo que debes hoy</label><input id="pl-saldo" name="saldo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" data-int="1" value="' + h(fmt(p0.saldoInt)) + '" placeholder="$ 0"></div>' +
+          '<div class="campo-grupo"><label class="lbl" for="pl-saldo">Capital pendiente</label><input id="pl-saldo" name="saldo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" data-int="1" value="' + h(fmt(fin ? fin.capitalPendiente : p0.saldoInt)) + '" placeholder="$ 0"></div>' +
           '<div class="campo-grupo"><label class="lbl" for="pl-tasa">Tasa E.A. (%)</label><input id="pl-tasa" name="tasa" class="campo" inputmode="decimal" autocomplete="off" data-int="1" value="' + h(p0.tasaEA ? String(p0.tasaEA).replace('.', ',') : '') + '" placeholder="Ej.: 28,49"></div>' +
         '</div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-fianza">Fianza o seguro de cada mes <span class="suave">(opcional)</span></label><input id="pl-fianza" name="fianza" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" data-int="1" value="' + h(fmt(p0.fianza)) + '" placeholder="$ 0"></div>' +
+        '<p class="lbl">Lo que ya pagaste <span class="suave">(opcional, como sale en la app de la entidad)</span></p>' +
+        '<div class="tres">' +
+          '<div class="campo-grupo"><label class="lbl suave" for="pl-cpag">Capital</label><input id="pl-cpag" name="capPag" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(fin ? fin.capitalPagado : 0)) + '" placeholder="$ 0"></div>' +
+          '<div class="campo-grupo"><label class="lbl suave" for="pl-ipag">Intereses</label><input id="pl-ipag" name="intPag" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(fin ? fin.interesesPagados : 0)) + '" placeholder="$ 0"></div>' +
+          '<div class="campo-grupo"><label class="lbl suave" for="pl-fpag">Fianza</label><input id="pl-fpag" name="fiaPag" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(fin ? fin.fianzaPagada : 0)) + '" placeholder="$ 0"></div>' +
+        '</div>' +
         '<fieldset class="campo-grupo cats-elegir"><legend class="lbl">Calcular</legend><div class="chips">' +
           '<label class="chip-radio"><input type="radio" name="calcular" value="cuotas" data-int="1"' + (p0.calcular !== 'valor' ? ' checked' : '') + '><span>Cuántas cuotas faltan</span></label>' +
           '<label class="chip-radio"><input type="radio" name="calcular" value="valor" data-int="1"' + (p0.calcular === 'valor' ? ' checked' : '') + '><span>Valor de la cuota</span></label></div></fieldset>' +
@@ -905,6 +972,9 @@
       avisos: fd.getAll('aviso').join(','), recurrente: false,
       categoria: prestamo ? 'Préstamos' : String(fd.get('categoria') || 'Otros'),
       tasaEA: calc ? calc.ea : 0, saldoInt: calc ? calc.saldo : 0, fianza: calc ? calc.fianza : 0, calcular: calc ? calc.modo : '',
+      // Lo pagado antes, según la entidad. Las cuotas que ya estaban pagadas pierden su desglose para no contarlas dos veces.
+      capPag0: calc ? F.leerMonto(fd.get('capPag')) : 0, intPag0: calc ? F.leerMonto(fd.get('intPag')) : 0, fiaPag0: calc ? F.leerMonto(fd.get('fiaPag')) : 0,
+      intDesde: calc ? F.hoyIso() : '',
     };
     if (prestamo) comun.tipo = 'cobro';
     if (deuda) { comun.planTipo = 'deuda'; comun.paraPersona = String(fd.get('paraPersona') || '').trim(); }
@@ -915,7 +985,7 @@
       const fecha = fechas[i - 1];
       const dia = F.aFecha(fecha).getDate();
       const concepto = (prestamo ? 'Cobro a ' + contraparte : deuda && !/^Préstamo de /.test(nombre) ? 'Préstamo de ' + contraparte + ' (' + nombre + ')' : nombre) + ' · cuota ' + i + ' de ' + n;
-      if (previa && previa.pagado) { S.upsert('pago', Object.assign({}, previa, comun, { concepto })); continue; }
+      if (previa && previa.pagado) { S.upsert('pago', Object.assign({}, previa, comun, { concepto }, calc ? { capital: 0, interes: 0, fianzaCuota: 0 } : {})); continue; }
       const yaPagada = prestamo ? !!fd.get('pg' + (i - 1)) : (!previa && i <= pagadasYa);
       const fila = calc && !yaPagada ? calc.filas[i - 1 - calc.pagadas] : null;
       S.upsert('pago', Object.assign({}, previa || {}, comun, {
