@@ -619,7 +619,34 @@
     if (pr.length) partes.push('te deben ' + F.dinero(pr.reduce((s, x) => s + x.falta, 0)));
     return partes.length ? partes.join(' · ') : 'Compras con tarjeta y préstamos';
   }
+  // Fecha de la compra (las que vienen de la tarjeta la guardan; si no, la primera cuota).
+  const fechaDeCompra = (x) => x.l[0].fechaCompra || '';
+  // Nombre sin la fecha pegada al final (así se guardaban antes: "Apple.com/bill 1 mar").
+  function nombreSinFecha(x) {
+    const fc = fechaDeCompra(x);
+    return fc && x.nombre ? x.nombre.replace(new RegExp('\\s+' + F.corta(fc).replace(' ', '\\s+') + '$', 'i'), '') : x.nombre;
+  }
+  const ordenCompra = (a, b) => (b.falta > 0) - (a.falta > 0) || String(fechaDeCompra(a) || (a.proxima ? a.proxima.fecha : '9')).localeCompare(String(fechaDeCompra(b) || (b.proxima ? b.proxima.fecha : '9')));
+  const tasaMV = (ea) => Math.round((Math.pow(1 + ea / 100, 1 / 12) - 1) * 10000) / 100;
+  const txtTasa = (ea) => String(tasaMV(ea)).replace('.', ',') + ' % M.V. · ' + String(Math.round(ea * 100) / 100).replace('.', ',') + ' % E.A.';
+  function filaCompra(x) {
+    const p0 = x.l[0], act = x.proxima, fc = fechaDeCompra(x);
+    const pct = x.cuotas ? Math.round(x.pagadas / x.cuotas * 100) : 0;
+    // Como en el extracto: el saldo que queda después de la cuota que toca.
+    const saldo = x.rodante ? (act ? Math.max(0, (Number(act.saldoCap) || 0) - (Number(act.capital) || 0)) : 0) : null;
+    const datos = [
+      fc ? F.corta(fc) + ' ' + fc.slice(0, 4) : '', x.total ? 'valor ' + F.dinero(x.total) : '',
+      act ? 'cuota ' + F.dinero(act.monto) + ' el ' + F.corta(act.fecha) : 'terminada',
+      saldo != null ? 'saldo ' + F.dinero(saldo) : (x.falta > 0 ? 'faltan ' + F.dinero(x.falta) : ''),
+      Number(p0.tasaEA) ? txtTasa(Number(p0.tasaEA)) : '',
+    ].filter(Boolean);
+    return '<button type="button" class="fila-plan" data-accion="ver-plan" data-id="' + h(x.id) + '">' +
+      '<span class="fila-cat-cab"><span class="crece">' + h(nombreSinFecha(x)) + '</span><strong>' + (act ? 'Cuota ' + act.cuota + ' de ' + x.cuotas : x.cuotas + ' de ' + x.cuotas) + '</strong></span>' +
+      '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' +
+      '<span class="meta">' + h(datos.join(' · ')) + '</span></button>';
+  }
   function filaPlan(x) {
+    if (x.tipo === 'compra') return filaCompra(x);
     const pct = x.cuotas ? Math.round(x.pagadas / x.cuotas * 100) : 0;
     const prestamo = x.tipo === 'prestamo';
     const prox = x.proxima ? (prestamo ? 'Próximo cobro ' : 'Próxima cuota ') + F.corta(x.proxima.fecha) + ' · ' + F.dinero(x.proxima.monto) : (prestamo ? 'Te pagó todo' : 'Terminada');
@@ -629,7 +656,7 @@
       '<span class="meta">' + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · ' : '') + h(prox) + (x.paraPersona ? ' · para ' + h(x.paraPersona) : '') + (x.vinculo && prestamo ? ' · sacado en ' + h(planVinculado(x).contraparte || 'una entidad') : '') + ((prestamo || x.tipo === 'deuda') && x.nombre !== x.contraparte && x.nombre && !/^Préstamo (de|en) /.test(x.nombre) ? ' · ' + h(x.nombre) : '') + '</span></button>';
   }
   function vistaCuotas() {
-    const compras = planes('compra').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
+    const compras = planes('compra').sort(ordenCompra);
     const deudas = planes('deuda').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
     const deActivas = deudas.filter((x) => x.falta > 0), deTerminadas = deudas.filter((x) => x.falta <= 0);
     const prestamos = planes('prestamo').sort((a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9')));
@@ -710,6 +737,20 @@
     }
     return r;
   }
+  // Los datos como salen en el extracto: fecha, comercio, valor, cuota, saldo e intereses.
+  function datosCompra(x) {
+    const fc = fechaDeCompra(x);
+    if (x.tipo !== 'compra' || !fc) return '';
+    const p0 = x.l[0], act = x.proxima;
+    const fila = (t, v) => '<li><span class="crece">' + t + '</span><strong>' + v + '</strong></li>';
+    return '<section class="resumen-credito"><h2 class="h-sub">Datos de la compra</h2><ul>' +
+      fila('Fecha de compra', h(F.corta(fc) + ' ' + fc.slice(0, 4))) + fila('Descripción', h(nombreSinFecha(x))) +
+      (x.contraparte ? fila('Tarjeta', h(x.contraparte)) : '') + fila('Valor de la compra', F.dinero(x.total)) +
+      fila('Cuotas', act ? 'va en la ' + act.cuota + ' de ' + x.cuotas : x.cuotas + ' pagadas') +
+      (act ? fila('Valor de la cuota', F.dinero(act.monto) + (Number(act.interes) ? ' <span class="suave">(capital ' + F.dinero(act.capital) + ' + interés ' + F.dinero(act.interes) + ')</span>' : '')) : '') +
+      (x.rodante && act ? fila('Saldo pendiente <span class="suave">(después de esta cuota)</span>', F.dinero(Math.max(0, act.saldoCap - act.capital))) : '') +
+      fila('Intereses', Number(p0.tasaEA) ? txtTasa(Number(p0.tasaEA)) : 'sin intereses') + '</ul></section>';
+  }
   function resumenCredito(x) {
     const r = finanzasPlan(x);
     const fila = (t, v, clase) => '<li' + (clase ? ' class="' + clase + '"' : '') + '><span class="crece">' + t + '</span><strong>' + v + '</strong></li>';
@@ -745,14 +786,14 @@
     const prestamo = x.tipo === 'prestamo';
     const pct = Math.round(x.pagadas / x.cuotas * 100);
     const deuda = x.tipo === 'deuda';
-    const titulo = prestamo ? 'Préstamo a ' + x.contraparte : deuda ? 'Préstamo de ' + x.contraparte : x.nombre;
+    const titulo = prestamo ? 'Préstamo a ' + x.contraparte : deuda ? 'Préstamo de ' + x.contraparte : nombreSinFecha(x);
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>' + h(titulo) + '</h1>' + (x.rodante ? '<span class="relleno"></span>' : '<a class="enlace" href="#/plan/' + encodeURIComponent(id) + '/editar">Editar</a>') + '</header>' +
       '<section class="resumen"><div class="resumen-cab"><p>' + h(prestamo ? (x.nombre && x.nombre !== x.contraparte ? x.nombre : 'Le prestaste') : deuda ? (/^Préstamo de /.test(x.nombre) ? (Number(x.l[0].planTotal) ? 'Te prestaron' : 'Total a pagar') : x.nombre) : (x.contraparte || 'Compra a cuotas')) + '</p><p>' + x.pagadas + ' de ' + x.cuotas + (prestamo ? ' recibidas' : ' pagadas') + '</p></div>' +
       '<p class="resumen-total">' + F.dinero(x.total) + '</p>' +
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
       '<p class="resumen-pie">' + (x.l.some((c) => c.interes && !c.pagado) ? 'Intereses por pagar ' + F.dinero(x.l.filter((c) => !c.pagado).reduce((s2, c) => s2 + Number(c.interes || 0), 0)) + ' · ' + (p0Tasa(x) ? String(p0Tasa(x)).replace('.', ',') + ' % E.A. · ' : '') : '') + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · última cuota ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : (prestamo ? 'Te pagó todo' : 'Terminaste de pagarla')) + '</p></section>' +
-      (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + cajaVinculo(x) + resumenCredito(x) +
+      (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + cajaVinculo(x) + datosCompra(x) + resumenCredito(x) +
       '<ol class="lista-cuotas">' + l.map((c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
         '<span class="num-cuota">' + c.cuota + '</span>' +
         '<span class="crece"><strong>' + F.dinero(c.monto) + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
@@ -828,7 +869,8 @@
     const t = infoTarjeta(nombre, ui.tjMes && mismaTj(ui.tjMes.nombre, nombre) ? ui.tjMes.mes : null);
     const enc = encodeURIComponent(t.nombre);
     const pct = t.cupo ? Math.min(100, Math.round(t.usado / t.cupo * 100)) : 0;
-    const activas = t.compras.filter((x) => x.falta > 0), terminadas = t.compras.filter((x) => x.falta <= 0);
+    const ordenadas = t.compras.slice().sort(ordenCompra);
+    const activas = ordenadas.filter((x) => x.falta > 0), terminadas = ordenadas.filter((x) => x.falta <= 0);
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
     let res = '';
     const desglose = t.porCapital ? '<p class="ayuda-campo">Pago mínimo ' + F.dinero(t.minimo) + ' = abono a capital ' + F.dinero(t.capExt) + ' + intereses ' + F.dinero(t.intExt) + (t.cargos ? ' + cuota de manejo y seguros ' + F.dinero(t.cargos) : '') + '.</p>' : '';
@@ -1078,7 +1120,7 @@
       if (x.error) return x;
       const ya = comprasDeTarjeta(nombre).find((p) => !usadas.has(p.id) && p.l[0].fechaCompra === x.fecha && Number(p.l[0].planTotal) === x.valor);
       if (ya) usadas.add(ya.id);
-      const actualiza = !!(ya && ya.rodante && ya.proxima && x.valorCuota && x.cuotaActual && (x.cuotaActual > Number(ya.proxima.cuota) || (x.cuotaActual === Number(ya.proxima.cuota) && Math.abs(Number(ya.proxima.saldoCap) - planLote(x, cfg, tasa).saldoInicial) > 1)));
+      const actualiza = !!(ya && ya.rodante && ya.proxima && x.valorCuota && x.cuotaActual && (ya.nombre !== x.desc || x.cuotaActual > Number(ya.proxima.cuota) || (x.cuotaActual === Number(ya.proxima.cuota) && Math.abs(Number(ya.proxima.saldoCap) - planLote(x, cfg, tasa).saldoInicial) > 1)));
       // Un extracto más viejo que lo que ya marcaste no echa para atrás las cuotas.
       return Object.assign(x, { repetida: !!ya, existente: ya || null, actualiza });
     });
@@ -1142,12 +1184,14 @@
     d.cambios.forEach((x) => {
       const act = x.existente.proxima;
       const p = planLote(x, d.cfg, d.tasa);
-      docs.push(docRodante(x, p, Object.assign({}, act)));
+      // Si el extracto es más viejo que lo que ya marcaste, solo se corrige el nombre.
+      if (x.cuotaActual < Number(act.cuota)) docs.push(Object.assign({}, act, { planNombre: x.desc, concepto: x.desc + ' · cuota ' + act.cuota + ' de ' + act.cuotas }));
+      else docs.push(docRodante(x, p, Object.assign({}, act, { planNombre: x.desc })));
     });
     d.buenas.forEach((x) => {
       const p = planLote(x, d.cfg, d.tasa);
       const id = S.nuevoId();
-      const nombre = x.desc + ' ' + F.corta(x.fecha);
+      const nombre = x.desc;
       const comun = {
         plan: id, planNombre: nombre, contraparte: cfg.nombre, cuotas: x.cuotas, planTotal: x.valor, fechaCompra: x.fecha,
         avisos: '3,1,0', recurrente: false, categoria: cat, planFrecuencia: 'mensual',
@@ -1253,7 +1297,10 @@
       const sigTxt = fragmento(f.i + 1);
       const suf = sigTxt && !/^\+|\|\s*$/.test(sigTxt) ? sigTxt : '';
       if (suf) usados.add(f.i + 1);
-      const desc = limpiar([pre, f.propio, suf].join(' ')).slice(0, 60);
+      // El comercio va primero ("+COMPRA INTERNACIONA |" + "APPLE.COM/BILL" → "Apple.com/bill"); el tipo solo si no hay más.
+      const tipoTxt = pre.includes('|') ? pre.split('|')[0] : '';
+      const comercio = limpiar([pre.includes('|') ? pre.split('|').slice(1).join(' ') : pre, f.propio, suf].join(' '));
+      const desc = (comercio || limpiar(tipoTxt)).slice(0, 60);
       const valor = f.montos[0].v;
       const otros = f.montos.slice(1).map((x) => x.v);
       const [X, Y] = f.fr || [0, 1];
