@@ -427,6 +427,7 @@ body.sin-sesion .vista { padding-bottom: 0; }
 
 @media (max-width: 360px) {
   .pagina { padding-left: 16px; padding-right: 16px; }
+  .filtros { margin: 0 -16px; padding: 0 16px; }
   .kpi strong { font-size: 22px; }
   .dos { grid-template-columns: 1fr; }
 }
@@ -571,3 +572,41 @@ textarea.campo { height: auto; padding: 12px 14px; min-height: 160px; resize: ve
 .grupo-compras[open] > summary .fila-cat-cab .crece::before { content: '▾ '; }
 .grupo-compras[open] > summary { border-color: var(--primario); }
 .grupo-compras > .por-cat { margin: 8px 0 4px 14px; padding-left: 10px; border-left: 2px solid var(--borde); }
+
+/* ---------- ajustes para que todo quepa en cualquier pantalla ---------- */
+/* Nada se sale de lado a lado: palabras muy largas (comercios, correos) se parten. */
+.vista { overflow-wrap: break-word; }
+.campo, .btn, .pill, .chip, .seg, .filtro, .num-cuota, code { overflow-wrap: normal; }
+img, svg, video { max-width: 100%; }
+/* El título de una tarea deja que la etiqueta de fecha baje si no cabe al lado. */
+.fila-titulo { flex-wrap: wrap; }
+.fila-titulo > .titulo { flex: 1 1 120px; min-width: 0; }
+/* Botones de pie con textos largos: se parten en dos líneas en vez de salirse. */
+.pie-form .btn { max-width: 100%; white-space: normal; text-align: center; line-height: 1.25; }
+.pie-form .btn.peligro, .pie-form .btn.secundario { height: auto; min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
+.ayuda code { white-space: normal; overflow-wrap: anywhere; }
+.dialogo { max-height: calc(100dvh - 32px); overflow: auto; }
+
+/* Celular angosto: en Ajustes, el nombre de la categoría ocupa toda la fila y los botones van debajo. */
+@media (max-width: 479px) {
+  .fila-cat-aj { flex-wrap: wrap; row-gap: 2px; }
+  .fila-cat-aj .campo { flex: 1 1 100%; }
+  .fila-cat-aj > .meta { margin-right: auto; }
+  .opciones-pago { grid-template-columns: 1fr; }
+}
+/* Tablet en vertical: usa un poco más de ancho. */
+@media (min-width: 700px) and (max-width: 899px) {
+  .pagina { max-width: 720px; }
+}
+/* Escritorio pequeño o tablet horizontal (900–1199 px): montos y columnas más compactos. */
+@media (min-width: 900px) and (max-width: 1199px) {
+  .kpis { gap: 12px; }
+  .kpi { padding: 14px 14px; }
+  .kpi strong { font-size: 28px; }
+  .kpis .resumen.compacta .resumen-total { font-size: 21px; }
+  .kanban { gap: 12px; }
+  .columna-k { padding: 10px; }
+  .tk { padding: 10px 12px; }
+}
+/* Totales arriba de Pagos y de Cuotas: el monto nunca se parte; en celulares angostos baja un poco de tamaño. */
+.totales strong { white-space: nowrap; font-size: clamp(16px, 5.4vw, 20px); }
