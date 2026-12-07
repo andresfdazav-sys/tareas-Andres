@@ -626,8 +626,8 @@
       '<header class="cab-form"><a href="#/pagos" class="enlace">Pagos</a><h1>Cuotas y préstamos</h1><span class="relleno"></span></header>' +
       '<div class="totales"><div><p>Debes en cuotas y préstamos</p><strong class="t-urgente">' + F.dinero(activas.concat(deActivas).reduce((s, x) => s + x.falta, 0)) + '</strong></div>' +
       '<div><p>Te deben</p><strong class="t-ok">' + F.dinero(prActivos.reduce((s, x) => s + x.falta, 0)) + '</strong></div></div>' +
-      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Tarjetas de crédito</h2><a href="#/tarjeta/nueva">+ Agregar</a></div>' +
-      '<div class="por-cat">' + (tarjetas.length ? tarjetas.map(filaTarjeta).join('') : vacio('Agrega tus tarjetas para ver el cupo y revisar el pago mínimo.')) + '</div></section>' +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Cupos y tarjetas</h2><a href="#/tarjeta/nueva">+ Agregar</a></div>' +
+      '<div class="por-cat">' + (tarjetas.length ? tarjetas.map(filaTarjeta).join('') : vacio('Agrega tus tarjetas o cupos (como Addi) para ver lo disponible y revisar el pago mínimo.')) + '</div></section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras a cuotas</h2><a href="#/plan/nuevo/compra">+ Agregar</a></div>' +
       '<div class="por-cat">' + (activas.length ? activas.map(filaPlan).join('') : vacio('No tienes compras a cuotas pendientes.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaPlan).join('') + '</div></details>' : '') +
@@ -753,7 +753,9 @@
     tarjetasUsadas().forEach((n) => { if (!l.some((x) => mismaTj(x, n))) l.push(n); });
     return l.sort((a, b) => a.localeCompare(b, 'es'));
   }
-  const comprasDeTarjeta = (nombre) => planes('compra').filter((x) => mismaTj(x.contraparte, nombre));
+  // Compras a cuotas de la tarjeta y, si la entidad tiene un cupo anotado (p. ej. Addi), los préstamos que debes con ella.
+  const comprasDeTarjeta = (nombre) => planes('compra').filter((x) => mismaTj(x.contraparte, nombre))
+    .concat(tjDe(nombre) ? planes('deuda').filter((x) => mismaTj(x.contraparte, nombre)) : []);
   // Lo que una compra ocupa del cupo: el capital pendiente si tiene intereses; si no, lo que falta de las cuotas.
   function usadoCompra(x) {
     const f = Number(x.l[0].tasaEA) ? finanzasPlan(x) : null;
@@ -814,45 +816,47 @@
     }
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>' + h(t.nombre) + '</h1><a class="enlace" href="#/tarjeta/' + enc + '/editar">Editar</a></header>' +
-      '<section class="resumen"><div class="resumen-cab"><p>' + (t.cupo ? 'Cupo disponible' : 'Usado en compras a cuotas') + '</p><p>' + (t.cupo ? 'de ' + F.dinero(t.cupo) : '') + '</p></div>' +
+      '<section class="resumen"><div class="resumen-cab"><p>' + (t.cupo ? 'Cupo disponible' : 'Usado') + '</p><p>' + (t.cupo ? 'de ' + F.dinero(t.cupo) : '') + '</p></div>' +
       '<p class="resumen-total">' + F.dinero(t.cupo ? t.disponible : t.usado) + '</p>' +
       (t.cupo ? '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cupo usado"><div style="width:' + pct + '%"></div></div>' : '') +
-      '<p class="resumen-pie">' + (t.cupo ? 'Usado ' + F.dinero(t.usado) + ' en compras a cuotas' : 'Toca Editar y anota el cupo para ver cuánto te queda') + (Number(t.cfg.diaPago) ? ' · pagas el ' + Number(t.cfg.diaPago) + ' de cada mes' : '') + '</p></section>' +
+      '<p class="resumen-pie">' + (t.cupo ? 'Usado ' + F.dinero(t.usado) : 'Toca Editar y anota el cupo para ver cuánto te queda') + (Number(t.cfg.diaPago) ? ' · pagas el ' + Number(t.cfg.diaPago) + ' de cada mes' : '') + '</p></section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Extracto de ' + h(textoMes(t.mes)) + '</h2>' +
       '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
       '<button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
       (t.cuotasMes.length ? '<ul class="lista-tj">' + t.cuotasMes.map((c) => '<li' + (c.pagado ? ' class="hecha"' : '') + '><button type="button" class="crece" data-accion="ver-plan" data-id="' + h(c.plan) + '"><span>' + h(c.planNombre) + '</span><span class="meta">Cuota ' + c.cuota + ' de ' + c.cuotas + ' · ' + (c.pagado ? 'pagada' : F.corta(c.fecha)) + '</span></button><strong>' + F.dinero(c.monto) + '</strong></li>').join('') +
-        '<li class="destacada"><span class="crece">Suma de tus cuotas</span><strong>' + F.dinero(t.sumaMes) + '</strong></li></ul>' : vacio('No tienes cuotas de esta tarjeta en ' + textoMes(t.mes).toLowerCase() + '.')) +
+        '<li class="destacada"><span class="crece">Suma de tus cuotas</span><strong>' + F.dinero(t.sumaMes) + '</strong></li></ul>' : vacio('No tienes cuotas aquí en ' + textoMes(t.mes).toLowerCase() + '.')) +
       '<form id="form-minimo" class="formulario fila-minimo" novalidate><input type="hidden" name="tarjeta" value="' + h(t.nombre) + '"><input type="hidden" name="mes" value="' + t.mes + '">' +
       '<div class="campo-grupo crece"><label class="lbl" for="tj-minimo">Pago mínimo del extracto</label><input id="tj-minimo" name="minimo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(t.minimo)) + '" placeholder="$ 0"></div>' +
       '<button type="submit" class="btn secundario">Revisar</button></form>' + res + '</section>' +
-      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras en esta tarjeta</h2><a href="#/plan/nuevo/compra" data-accion="compra-tj" data-valor="' + h(t.nombre) + '">+ Agregar</a></div>' +
-      '<div class="por-cat">' + (activas.length ? activas.map(filaPlan).join('') : vacio('No tienes compras a cuotas pendientes en esta tarjeta.')) + '</div>' +
-      (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaPlan).join('') + '</div></details>' : '') +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras y créditos</h2><a href="#/plan/nuevo/compra" data-accion="compra-tj" data-valor="' + h(t.nombre) + '">+ Agregar</a></div>' +
+      '<div class="por-cat">' + (activas.length ? activas.map(filaEnCupo).join('') : vacio('No tienes compras ni créditos pendientes aquí.')) + '</div>' +
+      (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaEnCupo).join('') + '</div></details>' : '') +
       '</section></div>';
   }
+  // Dentro de un cupo, un crédito se nombra por lo que compraste (Tripleten), no por la entidad (Addi).
+  const filaEnCupo = (x) => filaPlan(x.tipo === 'deuda' && x.nombre && !/^Préstamo de /.test(x.nombre) ? Object.assign({}, x, { contraparte: x.nombre }) : x);
   function vistaFormTarjeta(nombre) {
     const cfg = nombre ? (tjDe(nombre) || { nombre }) : {};
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
     const sinCompras = nombre && !comprasDeTarjeta(nombre).length;
-    return '<div class="pagina form">' + cabForm(nombre ? 'Editar tarjeta' : 'Nueva tarjeta', nombre ? '#/tarjeta/' + encodeURIComponent(nombre) : '#/cuotas') +
+    return '<div class="pagina form">' + cabForm(nombre ? 'Editar cupo o tarjeta' : 'Nuevo cupo o tarjeta', nombre ? '#/tarjeta/' + encodeURIComponent(nombre) : '#/cuotas') +
       '<form id="form-tarjeta" class="formulario" novalidate><input type="hidden" name="previo" value="' + h(nombre || '') + '">' +
-      '<div class="campo-grupo"><label class="lbl" for="tj-nombre">Nombre de la tarjeta</label><input id="tj-nombre" name="nombre" class="campo" required maxlength="40" value="' + h(cfg.nombre || '') + '" placeholder="Ej.: Visa Bancolombia"></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="tj-nombre">Nombre</label><input id="tj-nombre" name="nombre" class="campo" required maxlength="40" value="' + h(cfg.nombre || '') + '" placeholder="Ej.: Visa Bancolombia o Addi"></div>' +
       '<div class="dos"><div class="campo-grupo"><label class="lbl" for="tj-cupo">Cupo total</label><input id="tj-cupo" name="cupo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(cfg.cupo)) + '" placeholder="$ 0"></div>' +
       '<div class="campo-grupo"><label class="lbl" for="tj-dia">Día de pago <span class="suave">(opcional)</span></label><input id="tj-dia" name="diaPago" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(cfg.diaPago || '') + '"></div></div>' +
-      '<p class="ayuda-campo">El cupo disponible se calcula restando lo que te falta pagar de las compras a cuotas de esta tarjeta.' + (nombre ? ' Si cambias el nombre, sus compras se pasan solas al nuevo nombre.' : '') + '</p>' +
+      '<p class="ayuda-campo">El disponible es el cupo menos lo que te falta pagar de las compras a cuotas con este nombre y de los préstamos que debes con esta entidad.' + (nombre ? ' Si cambias el nombre, sus compras se pasan solas al nuevo nombre.' : '') + '</p>' +
       '<p class="error-form" role="alert"></p>' +
       '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div></form>' +
-      (sinCompras && tjDe(nombre) ? '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-tj" data-valor="' + h(nombre) + '">Eliminar tarjeta</button></div>' : '') +
+      (tjDe(nombre) ? '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-tj" data-valor="' + h(nombre) + '">' + (sinCompras ? 'Eliminar' : 'Quitar cupo (tus compras y créditos no se borran)') + '</button></div>' : '') +
       '</div>';
   }
   function guardarTarjeta(f, fd, err) {
     const nombre = String(fd.get('nombre') || '').trim();
     const previo = String(fd.get('previo') || '');
     const dia = Number(fd.get('diaPago')) || 0;
-    if (!nombre) { err.textContent = 'Escribe el nombre de la tarjeta.'; f.nombre.focus(); return; }
+    if (!nombre) { err.textContent = 'Escribe el nombre.'; f.nombre.focus(); return; }
     if (dia && (dia < 1 || dia > 31)) { err.textContent = 'El día de pago debe estar entre 1 y 31.'; f.diaPago.focus(); return; }
-    if (!mismaTj(nombre, previo) && nombresTarjetas().some((n) => mismaTj(n, nombre))) { err.textContent = 'Ya tienes una tarjeta con ese nombre.'; f.nombre.focus(); return; }
+    if (!mismaTj(nombre, previo) && tjDe(nombre)) { err.textContent = 'Ya tienes una tarjeta o cupo con ese nombre.'; f.nombre.focus(); return; }
     const antes = previo ? tjDe(previo) : null;
     const nueva = Object.assign({}, antes || {}, { nombre, cupo: F.leerMonto(fd.get('cupo')), diaPago: dia });
     const lista = tjConfig().filter((t) => !(previo && mismaTj(t.nombre, previo))).concat([nueva]);
@@ -860,7 +864,7 @@
     // Cambio de nombre: las compras de la tarjeta se van con ella.
     if (previo && nombre !== previo) comprasDeTarjeta(previo).forEach((x) => x.l.forEach((c) => S.upsert('pago', Object.assign({}, c, { contraparte: nombre }))));
     location.hash = '#/tarjeta/' + encodeURIComponent(nombre);
-    toast(previo ? 'Tarjeta actualizada' : 'Tarjeta agregada');
+    toast(previo ? 'Guardado' : 'Agregado');
   }
   function guardarMinimo(fd) {
     const nombre = String(fd.get('tarjeta') || ''), mes = String(fd.get('mes') || '');
@@ -875,7 +879,7 @@
     toast(!minimo ? 'Pago mínimo borrado' : t.cuadra ? 'El pago mínimo cuadra con tus cuotas' : 'El pago mínimo no cuadra: diferencia de ' + F.dinero(Math.abs(t.dif)));
   }
   function tarjetasUsadas() {
-    return Array.from(new Set(pagos().filter((p) => p.plan && p.contraparte).map((p) => p.contraparte))).sort((a, b) => a.localeCompare(b, 'es'));
+    return Array.from(new Set(pagos().filter((p) => p.plan && p.contraparte && tipoPlan(p) === 'compra').map((p) => p.contraparte))).sort((a, b) => a.localeCompare(b, 'es'));
   }
   function acreedoresUsados() {
     return Array.from(new Set(pagos().filter((p) => p.planTipo === 'deuda').map((p) => p.contraparte).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -1582,7 +1586,7 @@
       case 'ver-tarjeta': location.hash = '#/tarjeta/' + encodeURIComponent(valor); break;
       case 'mes-tj': { const [a2, m2] = el.getAttribute('data-mes').split('-').map(Number); const d = new Date(a2, m2 - 1 + Number(valor), 1); ui.tjMes = { nombre: id, mes: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') }; render(); break; }
       case 'compra-tj': ui.tjPre = valor; location.hash = '#/plan/nuevo/compra'; break;
-      case 'borrar-tj': if (confirmarBorrado(el)) { S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, valor))); location.hash = '#/cuotas'; toast('Tarjeta eliminada'); } break;
+      case 'borrar-tj': if (confirmarBorrado(el)) { S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, valor))); location.hash = '#/cuotas'; toast('Cupo quitado'); } break;
       case 'borrar-plan': if (confirmarBorrado(el)) {
         todos().filter((x) => x.vinculo === id).forEach((x) => S.upsert('pago', Object.assign({}, x, { vinculo: '' })));
         cuotasDe(id).forEach((x) => S.eliminar('pago', x.id)); location.hash = '#/cuotas'; toast('Eliminado'); } break;
