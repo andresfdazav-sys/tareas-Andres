@@ -558,3 +558,8 @@ textarea.campo { height: auto; padding: 12px 14px; min-height: 160px; resize: ve
 .subir-ext .btn.ancho { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .subir-ext .check { margin-top: 8px; }
 .subir-ext [hidden] { display: none !important; }
+.btn.ancho { display: flex; width: 100%; height: 48px; }
+.texto-leido { margin-top: 8px; font-size: 13px; }
+.texto-leido summary { cursor: pointer; color: var(--primario); padding: 6px 0; }
+.texto-leido pre { white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; background: var(--superficie); border: 1px solid var(--borde); border-radius: 10px; padding: 10px; font-size: 12px; }
+.lista-cuotas li.futura { opacity: .6; }

@@ -70,6 +70,27 @@
   // Cambios hechos en la app
   // ---------------------------------------------------------------------------
 
+  // Muchos cambios de una vez (p. ej. al subir un extracto): un solo lote en la nube y un solo redibujo.
+  function upsertVarios(tipo, items) {
+    const arr = lista(tipo);
+    const ahora = new Date().toISOString();
+    items.forEach((item) => {
+      item.actualizado = ahora;
+      const i = arr.findIndex((x) => x.id === item.id);
+      if (i >= 0) arr[i] = item; else arr.push(item);
+    });
+    if (nube.uid) {
+      const { doc, writeBatch } = nube.fs;
+      for (let i = 0; i < items.length; i += 400) {
+        const lote = writeBatch(nube.db);
+        items.slice(i, i + 400).forEach((item) => lote.set(doc(nube.db, 'usuarios', nube.uid, COLECCION[tipo], String(item.id)), limpio(item)));
+        lote.commit().catch(errorEscritura);
+      }
+    } else {
+      escribir(LS.datos, estado.datos);
+    }
+    avisar();
+  }
   function upsert(tipo, item) {
     item.actualizado = new Date().toISOString();
     const arr = lista(tipo);
@@ -398,7 +419,7 @@
   window.addEventListener('offline', () => { estado.sinConexion = true; avisar(); });
 
   window.Store = {
-    estado, upsert, eliminar, guardarCfg, guardarCategorias, guardarQuincenas, guardarTarjetas, nuevoId, reemplazarTodo, entrar, salir,
+    estado, upsert, upsertVarios, eliminar, guardarCfg, guardarCategorias, guardarQuincenas, guardarTarjetas, nuevoId, reemplazarTodo, entrar, salir,
     configurado: () => configurado,
     conectado: () => !!nube.uid,
     datosEnDispositivo: hayDatosLocales,

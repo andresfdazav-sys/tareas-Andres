@@ -175,6 +175,10 @@
         S.upsert('pago', siguiente);
       }
     }
+    if (p.rodante) {
+      siguiente = siguienteRodante(actualizado);
+      if (siguiente && !todos().some((x) => x.id === siguiente.id)) S.upsert('pago', siguiente); else siguiente = null;
+    }
     if (p.tipo === 'cobro') {
       toast('Cuota ' + p.cuota + ' de ' + p.cuotas + ' recibida de ' + p.contraparte, { texto: 'Deshacer', fn: () => S.upsert('pago', antes) });
       return;
@@ -589,6 +593,16 @@
   function infoPlan(id, l) {
     const p0 = l[0];
     const pend = l.filter((x) => !x.pagado);
+    if (p0.rodante) {
+      const act = pend.slice().sort(porFecha('fecha'))[0] || null;
+      const proj = act ? proyeccionRodante(act) : [];
+      return {
+        id, l, nombre: p0.planNombre, contraparte: p0.contraparte || '', tipo: tipoPlan(p0), rodante: true, proyeccion: proj,
+        total: Number(p0.planTotal) || 0, cuotas: Number(p0.cuotas) || 1, pagadas: act ? Number(act.cuota) - 1 : Number(p0.cuotas) || 1,
+        falta: proj.reduce((s2, q) => s2 + q.monto, 0), proxima: act, ultima: proj.length ? proj[proj.length - 1].fecha : l[l.length - 1].fecha,
+        nota: p0.planNota || '', paraPersona: '', vinculo: '',
+      };
+    }
     return {
       id, l, nombre: p0.planNombre, contraparte: p0.contraparte || '', tipo: tipoPlan(p0),
       total: Number(p0.planTotal) || l.reduce((s, x) => s + Number(x.monto || 0), 0), cuotas: p0.cuotas || l.length,
@@ -678,6 +692,11 @@
       nPend: pend.length,
     };
     r.capitalPendiente = r.tieneInt ? Math.max(0, Number(p0.saldoInt) - suma(pagadasDesglose, 'capital')) : 0;
+    if (x.rodante) {
+      const proj = x.proyeccion || [];
+      Object.assign(r, { faltaCuotas: proj.reduce((s2, q) => s2 + q.monto, 0), faltaInteres: proj.reduce((s2, q) => s2 + q.interes, 0), faltaCapital: proj.reduce((s2, q) => s2 + q.capital, 0), faltaFianza: 0, nPend: proj.length });
+      r.capitalPendiente = x.proxima ? Number(x.proxima.saldoCap) || 0 : 0;
+    }
     if (r.tieneInt && r.capitalPendiente) {
       // Interés que se ha ido sumando desde la última fecha de cuota (o desde que lo anotaste) hasta hoy.
       const hoy = F.hoyIso();
@@ -728,7 +747,7 @@
     const deuda = x.tipo === 'deuda';
     const titulo = prestamo ? 'Préstamo a ' + x.contraparte : deuda ? 'Préstamo de ' + x.contraparte : x.nombre;
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
-      '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>' + h(titulo) + '</h1><a class="enlace" href="#/plan/' + encodeURIComponent(id) + '/editar">Editar</a></header>' +
+      '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>' + h(titulo) + '</h1>' + (x.rodante ? '<span class="relleno"></span>' : '<a class="enlace" href="#/plan/' + encodeURIComponent(id) + '/editar">Editar</a>') + '</header>' +
       '<section class="resumen"><div class="resumen-cab"><p>' + h(prestamo ? (x.nombre && x.nombre !== x.contraparte ? x.nombre : 'Le prestaste') : deuda ? (/^Préstamo de /.test(x.nombre) ? (Number(x.l[0].planTotal) ? 'Te prestaron' : 'Total a pagar') : x.nombre) : (x.contraparte || 'Compra a cuotas')) + '</p><p>' + x.pagadas + ' de ' + x.cuotas + (prestamo ? ' recibidas' : ' pagadas') + '</p></div>' +
       '<p class="resumen-total">' + F.dinero(x.total) + '</p>' +
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
@@ -737,7 +756,10 @@
       '<ol class="lista-cuotas">' + l.map((c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
         '<span class="num-cuota">' + c.cuota + '</span>' +
         '<span class="crece"><strong>' + F.dinero(c.monto) + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
-        (c.pagado ? '<span class="ok-circulo">' + icono('check', 14, 2.6) + '</span>' : botonPagado(c)) + '</li>').join('') + '</ol>' +
+        (c.pagado ? '<span class="ok-circulo">' + icono('check', 14, 2.6) + '</span>' : botonPagado(c)) + '</li>').join('') +
+        (x.rodante ? x.proyeccion.slice(1).map((q) => '<li class="futura"><span class="num-cuota">' + q.cuota + '</span><span class="crece"><strong>' + F.dinero(q.monto) + '</strong>' +
+          (q.interes ? '<span class="meta">Capital ' + F.dinero(q.capital) + ' · interés ' + F.dinero(q.interes) + ' (calculado)</span>' : '') + '<span class="meta">' + F.corta(q.fecha) + ' ' + q.fecha.slice(0, 4) + '</span></span></li>').join('') : '') + '</ol>' +
+      (x.rodante ? '<p class="ayuda-campo">Esta compra viene del extracto. Al subir el del mes siguiente, la cuota y el saldo se ponen al día con lo que diga el banco.</p>' : '') +
       '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-plan" data-id="' + h(id) + '">Eliminar ' + (prestamo || deuda ? 'préstamo' : 'compra') + '</button></div>' +
       '</div>';
   }
@@ -776,11 +798,15 @@
     const sumaMes = sumaMontos(cuotasMes);
     const ext = (cfg.extractos || {})[mes];
     const minimo = ext ? Number(ext.minimo) || 0 : 0;
-    const dif = minimo ? minimo - sumaMes : 0;
+    const capExt = ext ? Number(ext.capital) || 0 : 0, intExt = ext ? Number(ext.intereses) || 0 : 0, cargos = ext ? Number(ext.cargos) || 0 : 0;
+    // Si el extracto trae el abono a capital, se compara con el capital de las cuotas (los intereses los calcula el banco por días).
+    const capMes = cuotasMes.reduce((s2, c) => s2 + (Number(c.capital) || (Number(c.interes) ? 0 : Number(c.monto) || 0)), 0);
+    const porCapital = !!(minimo && capExt);
+    const dif = !minimo ? 0 : porCapital ? capExt - capMes : minimo - cargos - sumaMes;
     const usado = compras.filter((x) => x.falta > 0).reduce((s2, x) => s2 + usadoCompra(x), 0);
     const cupo = Number(cfg.cupo) || 0;
     return {
-      nombre: cfg.nombre || nombre, cfg, compras, mes, cuotasMes, sumaMes, minimo, dif,
+      nombre: cfg.nombre || nombre, cfg, compras, mes, cuotasMes, sumaMes, minimo, dif, porCapital, capExt, intExt, cargos, capMes,
       cuadra: minimo ? Math.abs(dif) <= TOLERANCIA_MINIMO : null, usado, cupo, disponible: cupo ? cupo - usado : null,
     };
   }
@@ -805,8 +831,13 @@
     const activas = t.compras.filter((x) => x.falta > 0), terminadas = t.compras.filter((x) => x.falta <= 0);
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
     let res = '';
-    if (t.cuadra === true) {
-      res = '<p class="aviso-tj ok">' + icono('check', 16, 2.6) + '<span>Cuadra: el pago mínimo es igual a la suma de tus cuotas' + (t.dif ? ' (diferencia de ' + F.dinero(Math.abs(t.dif)) + ' por redondeo)' : '') + '.</span></p>';
+    const desglose = t.porCapital ? '<p class="ayuda-campo">Pago mínimo ' + F.dinero(t.minimo) + ' = abono a capital ' + F.dinero(t.capExt) + ' + intereses ' + F.dinero(t.intExt) + (t.cargos ? ' + cuota de manejo y seguros ' + F.dinero(t.cargos) : '') + '.</p>' : '';
+    if (t.porCapital && t.cuadra) {
+      res = '<p class="aviso-tj ok">' + icono('check', 16, 2.6) + '<span>Cuadra: el abono a capital del extracto es igual al capital de tus cuotas (' + F.dinero(t.capMes) + ').</span></p>' + desglose;
+    } else if (t.porCapital) {
+      res = '<p class="aviso-tj mal"><strong>No cuadra.</strong> El abono a capital del extracto es ' + F.dinero(t.capExt) + ' y el capital de tus cuotas suma ' + F.dinero(t.capMes) + ' (diferencia ' + F.dinero(Math.abs(t.dif)) + '). ' + (t.dif > 0 ? 'Puede faltar una compra.' : 'Puede sobrar una compra o una cuota.') + '</p>' + desglose;
+    } else if (t.cuadra === true) {
+      res = '<p class="aviso-tj ok">' + icono('check', 16, 2.6) + '<span>Cuadra: el pago mínimo es igual a la suma de tus cuotas' + (t.cargos ? ' más la cuota de manejo y seguros (' + F.dinero(t.cargos) + ')' : '') + (t.dif ? ' (diferencia de ' + F.dinero(Math.abs(t.dif)) + ' por redondeo)' : '') + '.</span></p>';
     } else if (t.cuadra === false && t.dif > 0) {
       res = '<p class="aviso-tj mal"><strong>No cuadra.</strong> El banco te cobra ' + F.dinero(t.dif) + ' más que la suma de tus cuotas. Puede ser la cuota de manejo, un seguro, intereses o una compra que no has anotado.</p>';
     } else if (t.cuadra === false) {
@@ -878,7 +909,7 @@
     const minimo = F.leerMonto(fd.get('minimo'));
     const cfg = Object.assign({ nombre }, tjDe(nombre) || {});
     const ext = Object.assign({}, cfg.extractos || {});
-    if (minimo) ext[mes] = { minimo }; else delete ext[mes];
+    if (minimo) ext[mes] = Object.assign({}, ext[mes] || {}, { minimo }); else delete ext[mes];
     cfg.extractos = ext;
     S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, nombre)).concat([cfg]));
     ui.tjMes = { nombre, mes };
@@ -900,12 +931,13 @@
       // Encabezado "Mayo 2026": da el año a las líneas siguientes que no lo traen.
       const cab = linea.match(/^([a-záéíóú]+)\.?\s+(\d{4})$/i);
       if (cab && MES_IDX[cab[1].slice(0, 3).toLowerCase()] !== undefined) { anioCtx = Number(cab[2]); return; }
-      let fecha = '', m;
-      if ((m = linea.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/))) fecha = F.iso(new Date(+m[1], +m[2] - 1, +m[3]));
-      else if ((m = linea.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/))) fecha = F.iso(new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2] - 1, +m[1]));
-      else if ((m = linea.match(/\b([a-záéíóú]{3,})\.?\s+(\d{1,2})(?:,?\s+(?:de\s+)?(\d{4}))?\b/i)) && MES_IDX[m[1].slice(0, 3).toLowerCase()] !== undefined) fecha = fechaSinAnio(MES_IDX[m[1].slice(0, 3).toLowerCase()], +m[2], m[3] ? +m[3] : anioCtx, hoy);
-      else if ((m = linea.match(/\b(\d{1,2})\s+(?:de\s+)?([a-záéíóú]{3,})\.?(?:,?\s+(?:de\s+)?(\d{4}))?\b/i)) && MES_IDX[m[2].slice(0, 3).toLowerCase()] !== undefined) fecha = fechaSinAnio(MES_IDX[m[2].slice(0, 3).toLowerCase()], +m[1], m[3] ? +m[3] : anioCtx, hoy);
-      if (m && fecha) linea = linea.replace(m[0], ' ');
+      let { fecha, m } = buscarFecha(linea, anioCtx, hoy);
+      if (m && fecha) linea = linea.replace(m, ' ');
+      // Datos que trae el extracto: "cuota $ 207", "saldo $ 7.067", "26,27% E.A."
+      let valorCuota = 0, saldo = null, tasa = 0, tasaDada = false;
+      if ((m = linea.match(/\bcuota\s*(?:de\s*)?\$\s*([\d.,]+)/i))) { valorCuota = montoTexto(m[1]); linea = linea.replace(m[0], ' '); }
+      if ((m = linea.match(/\bsaldo\s*\$\s*([\d.,]+)/i))) { saldo = montoTexto(m[1]); linea = linea.replace(m[0], ' '); }
+      if ((m = linea.match(/(\d{1,3}(?:[.,]\d{1,5})?)\s*%\s*e\.?\s?a\.?/i))) { tasa = leerTasa(m[1]); tasaDada = true; linea = linea.replace(m[0], ' '); }
       let cuotas = 0, cuotaActual = 0;
       if ((m = linea.match(/\bcuotas?\s*(\d{1,3})\s*(?:\/|de)\s*(\d{1,3})\b/i)) || (m = linea.match(/(?:^|[\s;,\t])(\d{1,3})\s*\/\s*(\d{1,3})(?=[\s;,\t]|$)/))) {
         if (+m[1] >= 1 && +m[1] <= +m[2] && +m[2] <= 120) { cuotaActual = +m[1]; cuotas = +m[2]; linea = linea.replace(m[0], ' '); }
@@ -914,17 +946,28 @@
       // Valor: el número con puntos de miles o con "$"; si no, el número más grande.
       let valor = 0;
       // Primero los valores con formato de plata; un número suelto (p. ej. de autorización) solo si no hay otro.
-      let nums = linea.match(/\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$\s*\d+/g) || [];
-      if (!nums.length) nums = linea.match(/\b\d{4,}\b/g) || [];
-      nums.forEach((t) => { const v = F.leerMonto(t.replace(/,\d{1,2}$/, '')); if (v > valor) { valor = v; m = t; } });
+      // Acepta 1.544.079 o 1.544.079,00 (Colombia) y 1,544,079.00 (formato gringo).
+      let nums = linea.match(/\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$?\s*\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\$\s*\d+(?:[.,]\d{2})?/g) || [];
+      if (!nums.length) nums = linea.match(/\b\d{4,}(?:[.,]\d{2})?\b/g) || [];
+      nums.forEach((t) => { const v = montoTexto(t); if (v > valor) { valor = v; m = t; } });
       if (valor) linea = linea.replace(m, ' ');
       if (!cuotas) { const c = linea.match(/(?:^|[\s;,\t])(\d{1,3})(?=[\s;,\t]*$)/); if (c && +c[1] >= 1 && +c[1] <= 120) { cuotas = +c[1]; linea = linea.replace(new RegExp(c[1] + '(?=[\\s;,\\t]*$)'), ' '); } }
       // Lo que queda es la descripción, sin números sueltos (autorizaciones, saldos).
-      const desc = linea.replace(/\$?\s*-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?/g, ' ').replace(/(^|\s)[\d.,]+(?=\s|$)/g, ' ').replace(/[-–$;|\t]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[,.\s]+|[,.\s]+$/g, '');
+      const desc = linea.replace(/\$?\s*-?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?/g, ' ').replace(/(^|\s)[\d.,]+(?=\s|$)/g, ' ').replace(/[-–$;|\t]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[,.\s]+|[,.\s]+$/g, '');
       const err = !fecha ? 'sin fecha' : !valor ? 'sin valor' : (cuotas < 0 || cuotas > 120) ? 'cuotas' : '';
-      res.push({ linea: i + 1, texto: linea0.trim(), fecha, valor, cuotas: cuotas || 1, cuotaActual, desc: desc ? desc.charAt(0).toUpperCase() + desc.slice(1).toLowerCase() : 'Compra', error: err });
+      res.push({ linea: i + 1, texto: linea0.trim(), fecha, valor, cuotas: cuotas || 1, cuotaActual, valorCuota, saldo, tasa, tasaDada, desc: desc ? desc.charAt(0).toUpperCase() + desc.slice(1).toLowerCase() : 'Compra', error: err });
     });
     return res;
+  }
+  const montoTexto = (t) => F.leerMonto(String(t).replace(/[.,]\d{1,2}\s*$/, ''));
+  function buscarFecha(linea, anioCtx, hoy) {
+    let m, fecha = '';
+    const mes = (t) => MES_IDX[String(t).slice(0, 3).toLowerCase()];
+    if ((m = linea.match(/\b(\d{4})[/-](\d{1,2})[/-](\d{1,2})\b/))) fecha = F.iso(new Date(+m[1], +m[2] - 1, +m[3]));
+    else if ((m = linea.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/))) fecha = F.iso(new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2] - 1, +m[1]));
+    else if ((m = linea.match(/\b(\d{1,2})(?:\s+de\s+|[\s/.-]+)([a-záéíóú]{3,})\.?(?:(?:,?\s+de\s+|[\s/.,-]+)(\d{4}))?\b/i)) && mes(m[2]) !== undefined) fecha = fechaSinAnio(mes(m[2]), +m[1], m[3] ? +m[3] : anioCtx, hoy);
+    else if ((m = linea.match(/\b([a-záéíóú]{3,})\.?\s+(\d{1,2})(?:,?\s+(?:de\s+)?(\d{4}))?\b/i)) && mes(m[1]) !== undefined) fecha = fechaSinAnio(mes(m[1]), +m[2], m[3] ? +m[3] : anioCtx, hoy);
+    return { fecha, m: fecha ? m[0] : null };
   }
   // "Junio 19" sin año: el más reciente que no sea futuro.
   function fechaSinAnio(mes, dia, anio, hoy) {
@@ -946,7 +989,50 @@
     if (pago <= corte) pago = F.sumarMeses(pago, 1, dp);
     return pago;
   }
+  // Compras que vienen del extracto ("rodantes"): solo existe el documento de la cuota que toca;
+  // las siguientes se calculan con el saldo de capital, el capital de cada cuota y la tasa.
+  function proyeccionRodante(c) {
+    const n = Number(c.cuotas) || 1, X = Number(c.cuota) || 1;
+    const rm = Number(c.tasaEA) && n > 1 ? Math.pow(1 + Number(c.tasaEA) / 100, 1 / 12) - 1 : 0;
+    const capCuota = Number(c.capCuota) || 0, dia = F.aFecha(c.fecha).getDate();
+    let B = Number(c.saldoCap) || 0;
+    const l = [];
+    for (let i = X; i <= n && B > 0.5; i++) {
+      const cap = Math.round(i === n ? B : Math.min(capCuota || B / (n - i + 1), B));
+      const interes = Math.round(B * rm);
+      l.push({ cuota: i, fecha: F.sumarMeses(c.fecha, i - X, dia), capital: cap, interes, monto: cap + interes });
+      B -= cap;
+    }
+    return l;
+  }
+  function siguienteRodante(c) {
+    const saldo = Math.max(0, Number(c.saldoCap) - Number(c.capital || 0));
+    if (Number(c.cuota) >= Number(c.cuotas) || saldo < 1) return null;
+    const nx = Object.assign({}, c, { cuota: Number(c.cuota) + 1, saldoCap: saldo, fecha: F.sumarMeses(c.fecha, 1, F.aFecha(c.fecha).getDate()), pagado: false, pagadoEl: '' });
+    const q = proyeccionRodante(nx)[0];
+    return Object.assign(nx, { id: c.plan + '-' + nx.cuota, dia: F.aFecha(nx.fecha).getDate(), capital: q.capital, interes: q.interes, monto: q.monto, concepto: c.planNombre + ' · cuota ' + nx.cuota + ' de ' + c.cuotas });
+  }
+  // Compra que viene del extracto con su cuota y su saldo: se arma desde lo que falta, no desde el valor original.
+  function planDesdeExtracto(x, cfg, tasaForm) {
+    const n = x.cuotas, X = Math.max(1, x.cuotaActual), fx = cfg.fext || F.hoyIso();
+    let B = x.saldo == null ? x.valorCuota * (n - X + 1) : (x.saldo + x.valorCuota <= x.valor + 1 ? x.saldo + x.valorCuota : x.saldo);
+    const B0 = B;
+    const tasa = n > 1 ? (x.tasaDada ? x.tasa : tasaForm || 0) : 0;
+    const rm = tasa ? Math.pow(1 + tasa / 100, 1 / 12) - 1 : 0;
+    const dia = F.aFecha(fx).getDate();
+    const cuotas = [];
+    for (let i = 1; i <= n; i++) {
+      const fecha = F.sumarMeses(fx, i - X, dia);
+      if (i < X) { cuotas.push({ fecha, capital: 0, interes: 0, monto: x.valorCuota || Math.round(x.valor / n), antes: true }); continue; }
+      const cap = i === n ? B : Math.min(x.valorCuota || B / (n - i + 1), B);
+      const interes = Math.round(B * rm);
+      cuotas.push({ fecha, capital: Math.round(cap), interes, monto: Math.round(cap) + interes });
+      B -= cap;
+    }
+    return { primera: cuotas[0].fecha, cuotas, conInteres: !!rm, tasa, extracto: true, saldoInicial: Math.round(B0) };
+  }
   function planLote(x, cfg, tasa) {
+    if (x.valorCuota && x.cuotaActual) return planDesdeExtracto(x, cfg, tasa);
     // "Cuota 3/30" en un extracto que se paga el 5 dic: la cuota 1 fue el 5 oct.
     const primera = x.cuotaActual && cfg.fext ? F.sumarMeses(cfg.fext, -(x.cuotaActual - 1), F.aFecha(cfg.fext).getDate()) : primeraCuotaTarjeta(x.fecha, cfg);
     const am = tasa && x.cuotas > 1 ? amortizar(x.valor, tasa, 0, { n: x.cuotas }) : null;
@@ -959,6 +1045,7 @@
     }
     return { primera, cuotas, conInteres: !!filas };
   }
+  const esPagadaLote = (c, marcar, hoy) => !!c.antes || (marcar && c.fecha < hoy);
   const yaEstaLote = (nombre, x) => comprasDeTarjeta(nombre).some((p) => p.l[0].fechaCompra === x.fecha && Number(p.l[0].planTotal) === x.valor);
   function vistaLote(nombre) {
     if (!tjDe(nombre) && !tarjetasUsadas().some((n) => mismaTj(n, nombre))) return vacioNoEncontrado('#/cuotas');
@@ -969,7 +1056,7 @@
       '<div class="subir-ext"><label class="btn secundario ancho" for="lt-archivo">' + icono('arriba', 18) + ' Subir extracto (PDF)</label><input id="lt-archivo" type="file" accept="application/pdf,.pdf,.txt,.csv,text/plain,text/csv" class="oculto">' +
       '<div id="lt-clave-box" class="fila-minimo" hidden><div class="campo-grupo crece"><label class="lbl" for="lt-clave">Clave del PDF</label><input id="lt-clave" type="password" class="campo" autocomplete="off" placeholder="Muchos bancos usan tu cédula"></div><button type="button" class="btn secundario" data-accion="abrir-pdf">Abrir</button></div>' +
       '<div id="lt-ext" aria-live="polite"></div>' +
-      '<input type="hidden" name="fext" id="lt-fext"><input type="hidden" name="minExt" id="lt-min"><input type="hidden" name="cupoExt" id="lt-cupo"></div>' +
+      '<input type="hidden" name="fext" id="lt-fext"><input type="hidden" name="minExt" id="lt-min"><input type="hidden" name="cupoExt" id="lt-cupo"><input type="hidden" name="capExt"><input type="hidden" name="intExt"><input type="hidden" name="cargosExt"></div>' +
       '<p class="ayuda-campo">El extracto se lee en este dispositivo; no se sube a ningún lado. Lo que la app encuentre queda abajo para que lo revises antes de crear.</p>' +
       '<div class="campo-grupo"><label class="lbl" for="lt-texto">Compras de ' + h(cfg.nombre || nombre) + '</label><textarea id="lt-texto" name="texto" class="campo" rows="8" placeholder="19/06/2026; Compra nacional; 29.930; 30"></textarea></div>' +
       '<div class="dos"><div class="campo-grupo"><label class="lbl" for="lt-tasa">Tasa E.A. % <span class="suave">(opcional)</span></label><input id="lt-tasa" name="tasaEA" class="campo" inputmode="decimal" autocomplete="off" value="' + h(cfg.tasaEA ? String(cfg.tasaEA).replace('.', ',') : '') + '" placeholder="Ej.: 28,5"></div>' +
@@ -985,8 +1072,17 @@
     const nombre = f.elements.tarjeta.value;
     const cfg = Object.assign({}, tjDe(nombre) || { nombre }, { diaPago: Number(f.elements.diaPago.value) || 0, diaCorte: Number(f.elements.diaCorte.value) || 0, fext: f.elements.fext.value || '' });
     const tasa = leerTasa(f.elements.tasaEA.value);
-    const filas = leerLineasCompras(f.elements.texto.value).map((x) => Object.assign(x, { repetida: !x.error && yaEstaLote(nombre, x) }));
-    return { nombre, cfg, tasa, filas, buenas: filas.filter((x) => !x.error && !x.repetida) };
+    // Cada línea se empareja con una compra que ya esté (misma fecha y valor), sin usar dos veces la misma.
+    const usadas = new Set();
+    const filas = leerLineasCompras(f.elements.texto.value).map((x) => {
+      if (x.error) return x;
+      const ya = comprasDeTarjeta(nombre).find((p) => !usadas.has(p.id) && p.l[0].fechaCompra === x.fecha && Number(p.l[0].planTotal) === x.valor);
+      if (ya) usadas.add(ya.id);
+      const actualiza = !!(ya && ya.rodante && ya.proxima && x.valorCuota && x.cuotaActual && (x.cuotaActual > Number(ya.proxima.cuota) || (x.cuotaActual === Number(ya.proxima.cuota) && Math.abs(Number(ya.proxima.saldoCap) - planLote(x, cfg, tasa).saldoInicial) > 1)));
+      // Un extracto más viejo que lo que ya marcaste no echa para atrás las cuotas.
+      return Object.assign(x, { repetida: !!ya, existente: ya || null, actualiza });
+    });
+    return { nombre, cfg, tasa, filas, buenas: filas.filter((x) => !x.error && !x.repetida), cambios: filas.filter((x) => x.actualiza) };
   }
   function mostrarLote() {
     const f = document.getElementById('form-lote');
@@ -1000,33 +1096,54 @@
     let total = 0, pendiente = 0, cuotaMes = 0;
     const mes = hoy.slice(0, 7);
     const li = d.filas.map((x) => {
+      if (x.actualiza) return '<li><span class="crece"><span>' + h(x.desc) + ' · ' + F.corta(x.fecha) + ' ' + x.fecha.slice(0, 4) + '</span><span class="meta">Ya está: se pone al día en la cuota ' + x.cuotaActual + ' de ' + x.cuotas + '</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
       if (x.error || x.repetida) return '<li class="mal"><span class="crece"><span>Línea ' + x.linea + ': ' + h(x.texto) + '</span><span class="meta">' + (x.repetida ? 'Ya está en la app, no se vuelve a crear' : 'No entendí la ' + (x.error === 'sin fecha' ? 'fecha' : x.error === 'sin valor' ? 'el valor' : 'cantidad de cuotas')) + '</span></span></li>';
       const p = planLote(x, d.cfg, d.tasa);
-      const pagadas = f.elements.pagadas.checked ? p.cuotas.filter((c) => c.fecha < hoy).length : 0;
+      const marca = p.cuotas.map((c) => esPagadaLote(c, f.elements.pagadas.checked, hoy));
+      const pagadas = marca.filter(Boolean).length;
       total += x.valor;
-      pendiente += p.cuotas.slice(pagadas).reduce((s2, c) => s2 + (p.conInteres ? c.capital : c.monto), 0);
+      pendiente += p.cuotas.filter((c, i) => !marca[i]).reduce((s2, c) => s2 + (p.conInteres || p.extracto ? c.capital : c.monto), 0);
       cuotaMes += p.cuotas.filter((c) => c.fecha.slice(0, 7) === mes).reduce((s2, c) => s2 + c.monto, 0);
-      return '<li><span class="crece"><span>' + h(x.desc) + ' · ' + F.corta(x.fecha) + ' ' + x.fecha.slice(0, 4) + '</span><span class="meta">' + x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas') + ' de ' + F.dinero(p.cuotas[0].monto) + (p.conInteres ? ' (con interés)' : '') + ' · primera ' + F.corta(p.primera) + (pagadas ? ' · ' + pagadas + (pagadas === 1 ? ' pagada' : ' pagadas') : '') + '</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
+      return '<li><span class="crece"><span>' + h(x.desc) + ' · ' + F.corta(x.fecha) + ' ' + x.fecha.slice(0, 4) + '</span><span class="meta">' + (p.extracto ? 'Cuota ' + x.cuotaActual + ' de ' + x.cuotas + ' · debes ' + F.dinero(p.saldoInicial) + ' · esta cuota ' + F.dinero(p.cuotas[x.cuotaActual - 1].monto) + (p.tasa ? ' · ' + String(p.tasa).replace('.', ',') + ' % E.A.' : '') : x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas') + ' de ' + F.dinero(p.cuotas[0].monto) + (p.conInteres ? ' (con interés)' : '') + ' · primera ' + F.corta(p.primera)) + (pagadas ? ' · ' + pagadas + (pagadas === 1 ? ' pagada' : ' pagadas') : '') + '</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
     }).join('');
     prev.innerHTML = '<ul class="lista-tj">' + li + '</ul>' +
       (d.buenas.length ? '<p class="ayuda-campo">' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + ' por ' + F.dinero(total) + ' · saldo pendiente ' + F.dinero(pendiente) + ' · cuotas de este mes ' + F.dinero(cuotaMes) + '</p>' : '');
-    btn.disabled = !d.buenas.length && !conExt;
-    btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') : conExt ? 'Guardar datos del extracto' : 'Crear compras';
+    btn.disabled = !d.buenas.length && !d.cambios.length && !conExt;
+    btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + (d.cambios.length ? ' y poner al día ' + d.cambios.length : '') : d.cambios.length ? 'Poner al día ' + d.cambios.length + (d.cambios.length === 1 ? ' compra' : ' compras') : conExt ? 'Guardar datos del extracto' : 'Crear compras';
   }
   function guardarLote(f, fd, err) {
     const d = datosLote(f);
     const minExt = F.leerMonto(fd.get('minExt')), cupoExt = F.leerMonto(fd.get('cupoExt')), fext = String(fd.get('fext') || '');
     const usarExt = !!fd.get('guardarExt') && (minExt || cupoExt);
-    if (!d.buenas.length && !usarExt) { err.textContent = 'No hay compras nuevas para crear.'; return; }
+    if (!d.buenas.length && !d.cambios.length && !usarExt) { err.textContent = 'No hay compras nuevas para crear.'; return; }
     if (d.tasa < 0 || d.tasa > 200) { err.textContent = 'Revisa la tasa E.A.'; return; }
     // Lo que se escribió de la tarjeta (tasa, día de pago y corte) queda guardado para la próxima vez.
     const cfg = Object.assign({}, tjDe(d.nombre) || { nombre: d.nombre }, { diaPago: d.cfg.diaPago, diaCorte: d.cfg.diaCorte, tasaEA: d.tasa });
     if (usarExt && cupoExt) cfg.cupo = cupoExt;
-    if (usarExt && minExt && fext) cfg.extractos = Object.assign({}, cfg.extractos || {}, { [fext.slice(0, 7)]: { minimo: minExt } });
+    if (usarExt && minExt && fext) {
+      cfg.extractos = Object.assign({}, cfg.extractos || {}, { [fext.slice(0, 7)]: { minimo: minExt, capital: F.leerMonto(fd.get('capExt')), intereses: F.leerMonto(fd.get('intExt')), cargos: F.leerMonto(fd.get('cargosExt')) } });
+    }
     S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, d.nombre)).concat([cfg]));
     const hoy = F.hoyIso();
     const marcar = !!fd.get('pagadas');
     const cat = categorias().includes('Deudas') ? 'Deudas' : 'Otros';
+    const docs = [];
+    const fx = d.cfg.fext || hoy;
+    // Del extracto: un documento con la cuota que toca; las demás se calculan.
+    const docRodante = (x, p, base) => {
+      const q = p.cuotas[x.cuotaActual - 1];
+      return Object.assign(base, {
+        rodante: true, cuotas: x.cuotas, cuota: x.cuotaActual, saldoCap: p.saldoInicial, capCuota: x.valorCuota,
+        tasaEA: p.tasa || 0, saldoInt: p.tasa ? p.saldoInicial : 0, capPag0: Math.max(0, x.valor - p.saldoInicial), intDesde: F.sumarMeses(fx, -1),
+        fecha: q.fecha, dia: F.aFecha(q.fecha).getDate(), capital: q.capital, interes: q.interes, monto: q.monto, fianzaCuota: 0,
+        concepto: base.planNombre + ' · cuota ' + x.cuotaActual + ' de ' + x.cuotas, pagado: false, pagadoEl: '',
+      });
+    };
+    d.cambios.forEach((x) => {
+      const act = x.existente.proxima;
+      const p = planLote(x, d.cfg, d.tasa);
+      docs.push(docRodante(x, p, Object.assign({}, act)));
+    });
     d.buenas.forEach((x) => {
       const p = planLote(x, d.cfg, d.tasa);
       const id = S.nuevoId();
@@ -1034,20 +1151,30 @@
       const comun = {
         plan: id, planNombre: nombre, contraparte: cfg.nombre, cuotas: x.cuotas, planTotal: x.valor, fechaCompra: x.fecha,
         avisos: '3,1,0', recurrente: false, categoria: cat, planFrecuencia: 'mensual',
-        tasaEA: p.conInteres ? d.tasa : 0, saldoInt: p.conInteres ? x.valor : 0, fianza: 0, calcular: p.conInteres ? 'cuota' : '', intDesde: p.conInteres ? x.fecha : '',
+        tasaEA: p.conInteres ? (p.tasa || d.tasa) : 0, saldoInt: p.conInteres ? (p.extracto ? p.saldoInicial : x.valor) : 0, fianza: 0, calcular: p.conInteres ? 'cuota' : '',
+        intDesde: p.conInteres ? (p.extracto ? F.sumarMeses(d.cfg.fext || F.hoyIso(), -1) : x.fecha) : '',
+        capPag0: p.extracto && p.conInteres ? Math.max(0, x.valor - p.saldoInicial) : 0,
       };
+      if (p.extracto) {
+        let doc = docRodante(x, p, Object.assign({}, comun, { id: id + '-' + x.cuotaActual }));
+        // Si la fecha de esa cuota ya pasó, queda pagada y sigue la próxima.
+        while (doc && marcar && doc.fecha < hoy) { docs.push(Object.assign({}, doc, { pagado: true, pagadoEl: doc.fecha })); doc = siguienteRodante(doc); }
+        if (doc) docs.push(doc);
+        return;
+      }
       p.cuotas.forEach((c, i) => {
-        const pagada = marcar && c.fecha < hoy;
-        S.upsert('pago', Object.assign({}, comun, {
+        const pagada = esPagadaLote(c, marcar, hoy);
+        docs.push(Object.assign({}, comun, {
           id: id + '-' + (i + 1), cuota: i + 1, concepto: nombre + ' · cuota ' + (i + 1) + ' de ' + x.cuotas,
           fecha: c.fecha, dia: F.aFecha(c.fecha).getDate(), monto: c.monto, capital: c.capital, interes: c.interes, fianzaCuota: 0,
           pagado: pagada, pagadoEl: pagada ? c.fecha : '',
         }));
       });
     });
+    if (docs.length) S.upsertVarios('pago', docs);
     if (usarExt && fext) ui.tjMes = { nombre: cfg.nombre, mes: fext.slice(0, 7) };
     location.hash = '#/tarjeta/' + encodeURIComponent(cfg.nombre);
-    toast(d.buenas.length ? d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas') : 'Datos del extracto guardados');
+    toast(d.buenas.length || d.cambios.length ? [d.buenas.length ? d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas') : '', d.cambios.length ? d.cambios.length + ' puestas al día' : ''].filter(Boolean).join(' y ') : 'Datos del extracto guardados');
   }
 
   // ---------- Leer el extracto (PDF o texto) en el navegador ----------
@@ -1075,18 +1202,72 @@
   }
   // Busca un dato del extracto por su nombre: el valor puede estar en la misma línea o en la siguiente.
   function datoExtracto(lineas, re, tipo) {
+    const valores = (txt) => tipo === 'fecha' ? [buscarFecha(txt, 0, '9999-12-31').fecha].filter(Boolean)
+      : tipo === 'monto' ? (txt.match(RE_MONTO) || []).map(montoTexto)
+        : (txt.match(/\d{1,3}[.,]\d{1,5}\s*%/g) || []).map(leerTasa);
+    // 1) El valor en la misma línea del nombre.
     for (let i = 0; i < lineas.length; i++) {
       const m = lineas[i].match(re);
-      if (!m) continue;
-      for (const txt of [lineas[i].slice(m.index + m[0].length), lineas[i + 1] || '']) {
-        if (tipo === 'fecha') { const f = leerLineasCompras(txt + ' 1')[0]; if (f && f.fecha) return f.fecha; }
-        if (tipo === 'monto') { const v = txt.match(/\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$\s*\d+/); if (v) return F.leerMonto(v[0].replace(/,\d{1,2}$/, '')); }
-        if (tipo === 'tasa') { const v = txt.match(/(\d{1,3}[.,]\d{1,4})\s*%/); if (v) return leerTasa(v[1]); }
-      }
+      if (m) { const v = valores(lineas[i].slice(m.index + m[0].length)); if (v.length) return v[0]; }
+    }
+    // 2) Si no, en una de las dos líneas de abajo, cuando esa línea trae un solo valor de ese tipo.
+    for (let i = 0; i < lineas.length; i++) {
+      if (!re.test(lineas[i])) continue;
+      for (const j of [i + 1, i + 2]) { const v = valores(lineas[j] || ''); if (v.length === 1) return v[0]; }
     }
     return 0;
   }
-  const NO_ES_COMPRA = /\b(pago|pagos|abono|abonos|gracias|inter[eé]s(es)?|cuota de manejo|seguro|iva|gmf|comisi[oó]n|saldo|total|cupo|m[ií]nimo|fecha|per[ií]odo|tasa)\b/i;
+  const NO_ES_COMPRA = /\b(pago|pagos|abono|abonos|gracias|inter[eé]s(es)?|cuota de manejo|seguro|iva|gmf|comisi[oó]n|saldo|total|cupo|m[ií]nimo|fecha|per[ií]odo|tasa|transacci[oó]n|descripci[oó]n|pendiente|valor)\b/i;
+  const RE_MONTO = /-?\$?\s*-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|-?\$?\s*-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|-?\$\s*-?\d+(?:[.,]\d{1,2})?/g;
+  // Filas de movimientos de cualquier extracto: fecha, valores, "cuota/cuotas" y tasas.
+  // Lo que importa es lo que queda por pagar: el valor de la cuota y el saldo de cada compra.
+  function movimientosExtracto(lineas) {
+    const hoy = F.hoyIso();
+    const filas = [];
+    lineas.forEach((l, i) => {
+      const fm = buscarFecha(l, 0, hoy);
+      if (!fm.fecha) return;
+      let resto = l.replace(fm.m, ' ');
+      const montos = (resto.match(RE_MONTO) || []).map((t) => ({ t, v: montoTexto(t), neg: /-/.test(t) }));
+      if (!montos.length) return;
+      montos.forEach((x) => { resto = resto.replace(x.t, ' '); });
+      const fr = resto.match(/(?:^|\s)(\d{1,3})\s*\/\s*(\d{1,3})(?=\s|$)/);
+      if (fr) resto = resto.replace(fr[0], ' ');
+      const pcts = (resto.match(/\d{1,3}(?:[.,]\d{1,5})?\s*%/g) || []).map((t) => leerTasa(t));
+      resto = resto.replace(/\d{1,3}(?:[.,]\d{1,5})?\s*%/g, ' ');
+      filas.push({ i, fecha: fm.fecha, montos, fr: fr ? [+fr[1], +fr[2]] : null, pcts, propio: resto });
+    });
+    const conCuotas = filas.some((f) => f.fr);
+    const esFila = new Set(filas.map((f) => f.i));
+    const fragmento = (j) => {
+      const t = (lineas[j] || '').trim();
+      return t && !esFila.has(j) && t.length <= 45 && !/:\s*$/.test(t) && !(t.match(RE_MONTO) || []).length && !NO_ES_COMPRA.test(t) && !/\d{5,}/.test(t) ? t : '';
+    };
+    const usados = new Set();
+    const limpiar = (t) => t.replace(/[+|*]/g, ' ').replace(/\s+/g, ' ').trim();
+    const res = [];
+    filas.forEach((f) => {
+      if (conCuotas && (!f.fr || !f.fr[1] || f.fr[0] > f.fr[1])) return; // 0/0 = pagos, cargos y ajustes
+      if (f.montos[0].neg || !f.montos[0].v || NO_ES_COMPRA.test(f.propio)) return;
+      const pre = !usados.has(f.i - 1) ? fragmento(f.i - 1) : '';
+      const sigTxt = fragmento(f.i + 1);
+      const suf = sigTxt && !/^\+|\|\s*$/.test(sigTxt) ? sigTxt : '';
+      if (suf) usados.add(f.i + 1);
+      const desc = limpiar([pre, f.propio, suf].join(' ')).slice(0, 60);
+      const valor = f.montos[0].v;
+      const otros = f.montos.slice(1).map((x) => x.v);
+      const [X, Y] = f.fr || [0, 1];
+      let valorCuota = 0, saldo = null;
+      if (f.fr && otros.length >= 2) { valorCuota = otros[0]; saldo = otros[1]; }
+      else if (f.fr && otros.length === 1) { if (otros[0] <= valor / Math.max(1, Y) * 1.5 + 1) valorCuota = otros[0]; else saldo = otros[0]; }
+      if (f.fr && saldo != null && !valorCuota && Y - X + 1 > 0) valorCuota = Math.round(saldo / (Y - X + 1));
+      const mx = f.pcts.length ? Math.max(...f.pcts) : 0;
+      const tasa = mx >= 5 ? mx : mx > 0 ? Math.round((Math.pow(1 + mx / 100, 12) - 1) * 10000) / 100 : 0;
+      const d = desc || 'Compra';
+      res.push({ fecha: f.fecha, valor, cuotas: Y || 1, cuotaActual: X, valorCuota, saldo, tasa, tasaDada: f.pcts.length > 0, desc: d.charAt(0).toUpperCase() + d.slice(1).toLowerCase() });
+    });
+    return res;
+  }
   function leerExtracto(lineas) {
     const fext = datoExtracto(lineas, /(fecha\s+l[ií]mite(\s+de\s+pago)?|p[aá]guese\s+(antes|hasta)|pagar\s+antes\s+de)/i, 'fecha');
     const corte = datoExtracto(lineas, /(fecha\s+(de\s+)?corte|corte\s+(de\s+)?facturaci[oó]n)/i, 'fecha');
@@ -1095,9 +1276,16 @@
     const saldo = datoExtracto(lineas, /(pago\s+total|saldo\s+total|deuda\s+total|total\s+a\s+pagar)/i, 'monto');
     let tasa = datoExtracto(lineas, /tasa[^%\n]{0,40}?(e\.?\s?a\.?|efectiva\s+anual)/i, 'tasa');
     if (!tasa) { const t = lineas.join(' ').match(/(\d{1,3}[.,]\d{1,4})\s*%\s*(e\.?\s?a\.?|efectiva\s+anual)/i); if (t) tasa = leerTasa(t[1]); }
-    const movs = leerLineasCompras(lineas.filter((l) => !NO_ES_COMPRA.test(l)).join('\n')).filter((x) => !x.error && x.valor >= 1000);
-    const texto = movs.map((x) => F.aTextoUsuario(x.fecha) + '; ' + x.desc + '; ' + x.valor.toLocaleString('es-CO').replace(/,/g, '.') + '; ' + (x.cuotaActual ? 'cuota ' + x.cuotaActual + '/' + x.cuotas : x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas'))).join('\n');
-    return { fext, corte, minimo, cupo, saldo, tasa, movs, texto };
+    const capital = datoExtracto(lineas, /abono\s+a\s+capital/i, 'monto');
+    const intereses = datoExtracto(lineas, /intereses?\s+corrientes?/i, 'monto');
+    const cargos = datoExtracto(lineas, /cuota\s+de\s+manejo/i, 'monto') + datoExtracto(lineas, /(p[oó]liza|seguro)\s+(de\s+)?(vida\s+)?deudor/i, 'monto') + datoExtracto(lineas, /intereses?\s+de\s+mora/i, 'monto');
+    const movs = movimientosExtracto(lineas);
+    const fmt = (n) => Math.round(n).toLocaleString('es-CO').replace(/,/g, '.');
+    const texto = movs.map((x) => [F.aTextoUsuario(x.fecha), x.desc.replace(/;/g, ' '), fmt(x.valor),
+      x.cuotaActual ? 'cuota ' + x.cuotaActual + '/' + x.cuotas : x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas'),
+      x.valorCuota ? 'cuota $' + fmt(x.valorCuota) : '', x.saldo != null && x.valorCuota ? 'saldo $' + fmt(x.saldo) : '',
+      x.tasaDada ? String(x.tasa).replace('.', ',') + '% E.A.' : ''].filter(Boolean).join('; ')).join('\n');
+    return { fext, corte, minimo, cupo, saldo, tasa, capital, intereses, cargos, movs, texto };
   }
   async function cargarExtracto(archivo, clave) {
     if (archivo) archivoExt = archivo;
@@ -1122,26 +1310,34 @@
     boxClave.hidden = true;
     const x = leerExtracto(lineas);
     const f = document.getElementById('form-lote');
+    const visto = '<details class="texto-leido"><summary>Ver el texto que leí del extracto</summary><pre>' + h(lineas.slice(0, 200).join('\n')) + '</pre></details>';
     if (x.texto) f.elements.texto.value = x.texto;
+    // Sin tasa general, la más común entre las compras.
+    // Sin tasa general, la de la compra más reciente.
+    if (!x.tasa) { const ult = x.movs.filter((m) => m.tasa).sort((a, b) => b.fecha.localeCompare(a.fecha))[0]; if (ult) x.tasa = ult.tasa; }
     if (x.tasa) f.elements.tasaEA.value = String(x.tasa).replace('.', ',');
     if (x.fext) f.elements.diaPago.value = F.aFecha(x.fext).getDate();
     if (x.corte) f.elements.diaCorte.value = F.aFecha(x.corte).getDate();
     f.elements.fext.value = x.fext || '';
     f.elements.minExt.value = x.minimo || '';
     f.elements.cupoExt.value = x.cupo || '';
+    f.elements.capExt.value = x.capital || '';
+    f.elements.intExt.value = x.intereses || '';
+    f.elements.cargosExt.value = x.cargos || '';
     const datos = [
       x.fext ? 'fecha límite ' + F.corta(x.fext) + ' ' + x.fext.slice(0, 4) : '', x.corte ? 'corte ' + F.corta(x.corte) : '',
       x.minimo ? 'pago mínimo ' + F.dinero(x.minimo) : '', x.saldo ? 'pago total ' + F.dinero(x.saldo) : '',
       x.cupo ? 'cupo ' + F.dinero(x.cupo) : '', x.tasa ? 'tasa ' + String(x.tasa).replace('.', ',') + ' % E.A.' : '',
     ].filter(Boolean);
     if (!datos.length && !x.movs.length) {
-      caja.innerHTML = '<p class="aviso-tj mal">No encontré datos en el extracto. Si es una foto o un PDF escaneado, pega la lista abajo.</p>';
+      caja.innerHTML = '<p class="aviso-tj mal">No encontré datos en el extracto. Si es una foto o un PDF escaneado, pega la lista abajo.</p>' + visto;
       return;
     }
     caja.innerHTML = '<div class="aviso-tj ok"><span><strong>Del extracto:</strong> ' + h(datos.join(' · ') || 'sin datos generales') + ' · ' + x.movs.length + (x.movs.length === 1 ? ' movimiento' : ' movimientos') + '.' +
       (x.fext && !x.movs.some((m) => m.cuotaActual) ? '' : '') + '</span></div>' +
       (x.minimo || x.cupo ? '<label class="check"><input type="checkbox" name="guardarExt" checked><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>Guardar en la tarjeta ' + (x.minimo ? 'el pago mínimo' + (x.fext ? ' de ' + F.MESES[F.aFecha(x.fext).getMonth()] : '') : '') + (x.minimo && x.cupo ? ' y ' : '') + (x.cupo ? 'el cupo' : '') + '</label>' : '') +
-      (x.minimo && !x.fext ? '<p class="ayuda-campo">No encontré la fecha límite, así que el pago mínimo no se puede guardar en un mes.</p>' : '');
+      (x.minimo && !x.fext ? '<p class="ayuda-campo">No encontré la fecha límite, así que el pago mínimo no se puede guardar en un mes.</p>' : '') +
+      (!x.movs.length ? '<p class="aviso-tj mal">No encontré las compras en el extracto. Abre "Ver el texto que leí" y cópialas abajo, o mándame una captura de esa parte.</p>' : '') + visto;
     mostrarLote();
   }
   function tarjetasUsadas() {
