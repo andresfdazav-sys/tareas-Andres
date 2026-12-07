@@ -18,7 +18,8 @@
     calMes: null,
     calDia: null,
     tjMes: null, // mes del extracto que se mira en una tarjeta
-    tjPre: '', // tarjeta ya elegida al agregar una compra desde la tarjeta
+    tjPre: '',
+    gruposAbiertos: new Set(), // grupos de compras que dejaste abiertos // tarjeta ya elegida al agregar una compra desde la tarjeta
   };
 
   // ---------- utilidades ----------
@@ -645,6 +646,35 @@
       '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' +
       '<span class="meta">' + h(datos.join(' · ')) + '</span></button>';
   }
+  // Lo que se debe de una compra, como en el extracto: el saldo después de la cuota que toca.
+  const saldoCompra = (x) => x.rodante ? (x.proxima ? Math.max(0, (Number(x.proxima.saldoCap) || 0) - (Number(x.proxima.capital) || 0)) : 0) : x.falta;
+  // Compras agrupadas por descripción (comercio). Un grupo de varias se abre para ver cada compra por fecha y cuotas.
+  function listaAgrupada(lista, fila) {
+    const grupos = [];
+    const mapa = {};
+    lista.forEach((x) => {
+      if (x.tipo !== 'compra') { grupos.push({ sola: x }); return; }
+      const k = (x.contraparte || '').toLowerCase() + '|' + String(nombreSinFecha(x) || '').trim().toLowerCase();
+      if (!mapa[k]) { mapa[k] = { k, l: [] }; grupos.push(mapa[k]); }
+      mapa[k].l.push(x);
+    });
+    return grupos.map((g) => {
+      if (g.sola) return fila(g.sola);
+      if (g.l.length === 1) return fila(g.l[0]);
+      const l = g.l.slice().sort((a, b) => String(fechaDeCompra(a)).localeCompare(String(fechaDeCompra(b))));
+      const saldo = l.reduce((s2, x) => s2 + saldoCompra(x), 0);
+      const total = l.reduce((s2, x) => s2 + (x.total || 0), 0);
+      const cuotaMes = l.reduce((s2, x) => s2 + (x.proxima ? Number(x.proxima.monto) || 0 : 0), 0);
+      const prox = l.map((x) => x.proxima && x.proxima.fecha).filter(Boolean).sort()[0];
+      const f1 = fechaDeCompra(l[0]), f2 = fechaDeCompra(l[l.length - 1]);
+      const abierto = ui.gruposAbiertos.has(g.k);
+      return '<details class="grupo-compras" data-grupo="' + h(g.k) + '"' + (abierto ? ' open' : '') + '><summary class="fila-plan">' +
+        '<span class="fila-cat-cab"><span class="crece">' + h(nombreSinFecha(l[0])) + '</span><strong>' + l.length + ' compras</strong></span>' +
+        '<span class="meta">' + h([f1 && f2 ? (f1 === f2 ? F.corta(f1) + ' ' + f1.slice(0, 4) : 'del ' + F.corta(f1) + ' ' + f1.slice(0, 4) + ' al ' + F.corta(f2) + ' ' + f2.slice(0, 4)) : '',
+          'valor ' + F.dinero(total), 'saldo ' + F.dinero(saldo), cuotaMes ? 'cuotas ' + F.dinero(cuotaMes) + (prox ? ' el ' + F.corta(prox) : '') : ''].filter(Boolean).join(' · ')) + '</span></summary>' +
+        '<div class="por-cat">' + l.map(fila).join('') + '</div></details>';
+    }).join('');
+  }
   function filaPlan(x) {
     if (x.tipo === 'compra') return filaCompra(x);
     const pct = x.cuotas ? Math.round(x.pagadas / x.cuotas * 100) : 0;
@@ -670,7 +700,7 @@
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Cupos y tarjetas</h2><a href="#/tarjeta/nueva">+ Agregar</a></div>' +
       '<div class="por-cat">' + (tarjetas.length ? tarjetas.map(filaTarjeta).join('') : vacio('Agrega tus tarjetas o cupos (como Addi) para ver lo disponible y revisar el pago mínimo.')) + '</div></section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras a cuotas</h2><a href="#/plan/nuevo/compra">+ Agregar</a></div>' +
-      '<div class="por-cat">' + (activas.length ? activas.map(filaPlan).join('') : vacio('No tienes compras a cuotas pendientes.')) + '</div>' +
+      '<div class="por-cat">' + (activas.length ? listaAgrupada(activas, filaPlan) : vacio('No tienes compras a cuotas pendientes.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaPlan).join('') + '</div></details>' : '') +
       '</section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Préstamos que debes</h2><a href="#/plan/nuevo/deuda">+ Agregar</a></div>' +
@@ -903,7 +933,7 @@
       '<button type="submit" class="btn secundario">Revisar</button></form>' + res + '</section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras y créditos</h2><a href="#/plan/nuevo/compra" data-accion="compra-tj" data-valor="' + h(t.nombre) + '">+ Agregar</a></div>' +
       '<a class="btn secundario ancho" href="#/tarjeta/' + enc + '/pegar">Pegar lista de compras</a>' +
-      '<div class="por-cat">' + (activas.length ? activas.map(filaEnCupo).join('') : vacio('No tienes compras ni créditos pendientes aquí.')) + '</div>' +
+      '<div class="por-cat">' + (activas.length ? listaAgrupada(activas, filaEnCupo) : vacio('No tienes compras ni créditos pendientes aquí.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaEnCupo).join('') + '</div></details>' : '') +
       '</section></div>';
   }
@@ -2164,6 +2194,11 @@
     }
   });
 
+  // Recuerda qué grupos de compras están abiertos para que no se cierren al pagar una cuota.
+  $vista.addEventListener('toggle', (e) => {
+    const g = e.target.dataset && e.target.dataset.grupo;
+    if (g) { if (e.target.open) ui.gruposAbiertos.add(g); else ui.gruposAbiertos.delete(g); }
+  }, true);
   $vista.addEventListener('change', (e) => {
     const t = e.target;
     if (t.id === 'tema-filtro') { ui.temaFiltro = t.value; render(); }
