@@ -697,6 +697,7 @@
       '<header class="cab-form"><a href="#/pagos" class="enlace">Pagos</a><h1>Cuotas y préstamos</h1><span class="relleno"></span></header>' +
       '<div class="totales"><div><p>Debes en cuotas y préstamos</p><strong class="t-urgente">' + F.dinero(activas.concat(deActivas).reduce((s, x) => s + x.falta, 0)) + '</strong></div>' +
       '<div><p>Te deben</p><strong class="t-ok">' + F.dinero(prActivos.reduce((s, x) => s + x.falta, 0)) + '</strong></div></div>' +
+      (activas.length || deActivas.length ? '<a class="vinculo" href="#/salir-deudas"><span class="crece"><strong>Plan para salir de deudas</strong><br><span class="meta">Qué abonar primero y cuándo quedas libre</span></span>' + icono('der', 18) + '</a>' : '') +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Cupos y tarjetas</h2><a href="#/tarjeta/nueva">+ Agregar</a></div>' +
       '<div class="por-cat">' + (tarjetas.length ? tarjetas.map(filaTarjeta).join('') : vacio('Agrega tus tarjetas o cupos (como Addi) para ver lo disponible y revisar el pago mínimo.')) + '</div></section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras a cuotas</h2><a href="#/plan/nuevo/compra">+ Agregar</a></div>' +
@@ -832,6 +833,100 @@
           (q.interes ? '<span class="meta">Capital ' + F.dinero(q.capital) + ' · interés ' + F.dinero(q.interes) + ' (calculado)</span>' : '') + '<span class="meta">' + F.corta(q.fecha) + ' ' + q.fecha.slice(0, 4) + '</span></span></li>').join('') : '') + '</ol>' +
       (x.rodante ? '<p class="ayuda-campo">Esta compra viene del extracto. Al subir el del mes siguiente, la cuota y el saldo se ponen al día con lo que diga el banco.</p>' : '') +
       '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-plan" data-id="' + h(id) + '">Eliminar ' + (prestamo || deuda ? 'préstamo' : 'compra') + '</button></div>' +
+      '</div>';
+  }
+
+  // ---------- Plan para salir de deudas ----------
+  // Junta las compras a cuotas y los préstamos que debes, y con js/deudas.js simula mes a mes
+  // qué pasa si sigues igual o si abonas un extra a capital por avalancha o bola de nieve.
+  const cfgDeudas = () => Object.assign({ extra: 0, metodo: 'avalancha' }, st.cfg.planDeudas || {});
+  function mesDesdeHoy(fecha, a0, m0) {
+    const d = F.aFecha(fecha);
+    return Math.max(0, (d.getFullYear() - a0) * 12 + d.getMonth() - m0);
+  }
+  function deudasParaPlan() {
+    const hoy = new Date(), a0 = hoy.getFullYear(), m0 = hoy.getMonth();
+    return planes('compra').concat(planes('deuda')).filter((x) => x.falta > 0).map((x) => {
+      const p0 = x.l[0];
+      const tasa = Number(p0.tasaEA) || 0;
+      const f = finanzasPlan(x);
+      // Con tasa y capital pendiente se simula sobre el capital; si no, sobre lo que falta de las cuotas, sin interés.
+      const conCapital = !!(tasa && (f.tieneInt || x.rodante) && f.capitalPendiente);
+      const pend = x.rodante ? x.proyeccion.map((q) => ({ fecha: q.fecha, monto: q.monto, fianza: 0 }))
+        : x.l.filter((c) => !c.pagado).map((c) => ({ fecha: c.fecha, monto: Number(c.monto) || 0, fianza: Number(c.fianzaCuota) || 0 }));
+      const cuotasMes = [];
+      pend.forEach((c) => {
+        const i = mesDesdeHoy(c.fecha, a0, m0);
+        while (cuotasMes.length <= i) cuotasMes.push(0);
+        cuotasMes[i] += c.monto - (conCapital ? c.fianza : 0);
+      });
+      const nombre = x.tipo === 'deuda' ? 'Préstamo ' + (x.contraparte || x.nombre) : nombreSinFecha(x);
+      return {
+        id: x.id, nombre, donde: x.tipo === 'deuda' ? (x.nombre !== x.contraparte && !/^Préstamo (de|en) /.test(x.nombre || '') ? x.nombre : '') : x.contraparte,
+        saldo: conCapital ? f.capitalPendiente : x.falta, tasaEA: conCapital ? tasa : 0, sinTasa: !tasa,
+        cuotasMes, cuota: x.proxima ? Number(x.proxima.monto) || 0 : 0, falta: x.falta, ultima: x.ultima,
+      };
+    });
+  }
+  function mesPlan(i) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + i); return F.mesAnio(d.getFullYear(), d.getMonth()); }
+  const txtMeses = (n) => n + (n === 1 ? ' mes' : ' meses');
+  function vistaPlanDeudas() {
+    const cab = '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>Plan para salir de deudas</h1><span class="relleno"></span></header>';
+    const clase = 'pagina' + (escritorio.matches ? ' angosta' : ' movil');
+    const deudas = deudasParaPlan();
+    if (!deudas.length) return '<div class="' + clase + '">' + cab + vacio('No tienes compras a cuotas ni préstamos pendientes. ¡Estás libre de deudas!') + '</div>';
+    const cfg = cfgDeudas();
+    const extra = Math.max(0, Number(cfg.extra) || 0);
+    const metodo = cfg.metodo === 'bola' ? 'bola' : 'avalancha';
+    const c = window.Deudas.comparar(deudas, extra);
+    const elegido = c[metodo], base = c.base;
+    const porId = {};
+    deudas.forEach((d) => { porId[d.id] = d; });
+    const mejor = c.avalancha.interes < c.bola.interes - 1000 ? 'avalancha' : c.bola.interes < c.avalancha.interes - 1000 ? 'bola' : (c.bola.finMes <= c.avalancha.finMes ? 'bola' : 'avalancha');
+    const ahorro = Math.max(0, base.interes - elegido.interes);
+    const antes = base.termina && elegido.termina ? base.finMes - elegido.finMes : 0;
+    const primero = elegido.orden.map((id) => porId[id]).find((d) => elegido.porDeuda[d.id].finMes >= 0);
+    const caja = (m, t, txt) => {
+      const r = c[m];
+      const ah = m !== 'base' && base.interes - r.interes > 0 ? ' · ahorras ' + F.dinero(base.interes - r.interes) : '';
+      return '<div class="' + (m === metodo ? 'elegido' : '') + '"><p class="lbl">' + t + (m === mejor ? ' <span class="chip tema">Recomendado</span>' : '') + '</p>' +
+        '<p class="grande">' + (r.termina ? h(mesPlan(r.finMes)) : 'No se acaba') + '</p>' +
+        '<p class="meta">' + txt + ' · intereses ' + F.dinero(r.interes) + ah + '</p></div>';
+    };
+    const hayTasa = deudas.some((d) => d.tasaEA), sinTasa = deudas.filter((d) => d.sinTasa).length;
+    const filas = elegido.orden.map((id, k) => {
+      const d = porId[id], r = elegido.porDeuda[id], rb = base.porDeuda[id];
+      const tasa = d.tasaEA ? txtTasa(d.tasaEA) : d.sinTasa ? 'tasa sin anotar' : 'sin intereses';
+      const cambio = r.finMes >= 0 && rb.finMes > r.finMes ? ' <span class="t-ok">(' + txtMeses(rb.finMes - r.finMes) + ' antes)</span>' : '';
+      return '<li><button type="button" class="fila-plan' + (d === primero ? ' foco' : '') + '" data-accion="ver-plan" data-id="' + h(id) + '">' +
+        '<span class="fila-cat-cab"><span class="num-cuota">' + (k + 1) + '</span><span class="crece">' + h(d.nombre) + '</span><strong>' + F.dinero(d.saldo) + '</strong></span>' +
+        '<span class="meta">' + (d.donde ? h(d.donde) + ' · ' : '') + (d.tasaEA ? 'capital pendiente · ' : '') + h(tasa) + (d.cuota ? ' · cuota ' + F.dinero(d.cuota) : '') + '</span>' +
+        '<span class="meta">Quedaría pagada en ' + (r.finMes >= 0 ? '<strong>' + h(mesPlan(r.finMes).toLowerCase()) + '</strong>' + cambio : 'más de 50 años') + '</span></button></li>';
+    }).join('');
+    const txtExtra = extra ? extra.toLocaleString('es-CO').replace(/,/g, '.') : '';
+    return '<div class="' + clase + '">' + cab +
+      '<div class="totales"><div><p>Te falta pagar</p><strong class="t-urgente">' + F.dinero(deudas.reduce((s2, d) => s2 + d.falta, 0)) + '</strong></div>' +
+      '<div><p>Tus cuotas al mes</p><strong>' + F.dinero(c.base.presupuesto) + '</strong></div></div>' +
+      '<section class="plan-deudas">' +
+      '<div class="campo-grupo"><label class="lbl" for="pd-extra">¿Cuánto más puedes abonar al mes?</label>' +
+      '<div class="monto-fila"><span class="moneda">$</span><input id="pd-extra" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(txtExtra) + '" placeholder="0" aria-describedby="pd-extra-ayuda"><span class="cop">COP</span></div>' +
+      '<p id="pd-extra-ayuda" class="ayuda-campo">Aparte de tus cuotas. Aunque sea poco ayuda; con 0 ves igual el orden.</p></div>' +
+      '<div class="chips" role="group" aria-label="Método">' +
+      '<button type="button" class="chip' + (metodo === 'avalancha' ? ' activo' : '') + '" data-accion="metodo-deudas" data-valor="avalancha" aria-pressed="' + (metodo === 'avalancha') + '">Avalancha: mayor interés primero</button>' +
+      '<button type="button" class="chip' + (metodo === 'bola' ? ' activo' : '') + '" data-accion="metodo-deudas" data-valor="bola" aria-pressed="' + (metodo === 'bola') + '">Bola de nieve: la más pequeña primero</button></div>' +
+      '<div class="opciones-pago">' + caja('base', 'Si sigues como vas', 'solo tus cuotas') + caja('avalancha', 'Avalancha', 'ahorras más intereses') + caja('bola', 'Bola de nieve', 'cierras deudas más rápido') + '</div>' +
+      '</section>' +
+      (elegido.termina && primero ? '<section class="vinculo"><p>' +
+        (antes > 0 || ahorro > 0
+          ? 'Quedas libre de deudas en <strong>' + h(mesPlan(elegido.finMes).toLowerCase()) + '</strong>' + (antes > 0 ? ', ' + txtMeses(antes) + ' antes' : '') + (ahorro > 0 ? ', y te ahorras unos <strong>' + F.dinero(ahorro) + '</strong> en intereses' : '') + '. '
+          : 'Así como vas, quedas libre en <strong>' + h(mesPlan(elegido.finMes).toLowerCase()) + '</strong>. ') +
+        (extra ? 'Este mes paga tus cuotas y abona <strong>' + F.dinero(extra) + '</strong> a capital de <strong>' + h(primero.nombre) + '</strong>.' : 'Escribe un extra para ver cuánto antes terminas.') +
+        ' Cada mes pon a deudas lo mismo (' + F.dinero(elegido.presupuesto) + '): cuando una se acabe, su cuota pasa a la siguiente de la lista.</p></section>' : '') +
+      (!base.termina ? '<p class="error-form">Hay una deuda cuya cuota no alcanza para los intereses: revisa su tasa y su saldo.</p>' : '') +
+      '<section class="bloque"><div class="caja-cab sin-borde"><h2>Orden para abonar</h2></div><ol class="lista-plan-deudas">' + filas + '</ol></section>' +
+      '<p class="ayuda-campo">Cuando hagas un abono extra, pídele a la entidad que vaya a capital y que reduzca el plazo, no la cuota.' +
+      (hayTasa ? ' Los intereses son un cálculo aproximado con la tasa E.A. de cada deuda.' : '') +
+      (sinTasa ? ' ' + sinTasa + (sinTasa === 1 ? ' deuda no tiene' : ' deudas no tienen') + ' la tasa anotada y se cuenta' + (sinTasa === 1 ? '' : 'n') + ' sin intereses: anótala en Editar para que el orden sea más exacto.' : '') + '</p>' +
       '</div>';
   }
 
@@ -2033,6 +2128,7 @@
     const [a, b] = partes;
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
     if (a === 'cuotas') return { vista: 'cuotas', seccion: 'pagos' };
+    if (a === 'salir-deudas') return { vista: 'plan-deudas', seccion: 'pagos' };
     if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'pagos' };
     if (a === 'tarjeta' && partes[2] === 'pegar') return { vista: 'form-lote', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'tarjeta' && partes[2] === 'editar') return { vista: 'form-tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
@@ -2074,6 +2170,7 @@
       case 'form-tarea': html = vistaFormTarea(r.id); break;
       case 'form-pago': html = vistaFormPago(r.id); break;
       case 'cuotas': html = vistaCuotas(); break;
+      case 'plan-deudas': html = vistaPlanDeudas(); break;
       case 'tarjeta': html = vistaTarjeta(r.nombre); break;
       case 'form-tarjeta': html = vistaFormTarjeta(r.nombre); break;
       case 'form-lote': html = vistaLote(r.nombre); break;
@@ -2111,7 +2208,7 @@
     }
     const es = $vista.querySelector('.estado-sync');
     if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
-    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };
+    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', 'plan-deudas': 'Plan de deudas', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };
     document.title = (titulos[r.vista] || 'Hoy') + ' · Mis tareas';
   }
 
@@ -2125,6 +2222,7 @@
     switch (acc) {
       case 'editar-tarea': location.hash = '#/tarea/' + encodeURIComponent(id); break;
       case 'ver-plan': location.hash = '#/plan/' + encodeURIComponent(id); break;
+      case 'metodo-deudas': S.guardarCfg({ planDeudas: Object.assign(cfgDeudas(), { metodo: valor === 'bola' ? 'bola' : 'avalancha' }) }); break;
       case 'abrir-pdf': cargarExtracto(null, document.getElementById('lt-clave').value); break;
       case 'ver-tarjeta': location.hash = '#/tarjeta/' + encodeURIComponent(valor); break;
       case 'mes-tj': { const [a2, m2] = el.getAttribute('data-mes').split('-').map(Number); const d = new Date(a2, m2 - 1 + Number(valor), 1); ui.tjMes = { nombre: id, mes: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') }; render(); break; }
@@ -2185,6 +2283,7 @@
       const n = F.leerMonto(t.value);
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
     }
+    if (t.id === 'pd-extra') S.guardarCfg({ planDeudas: Object.assign(cfgDeudas(), { extra: F.leerMonto(t.value) }) });
     if (t.closest && t.closest('#form-plan')) mostrarCalculoIntereses();
     if (t.closest && t.closest('#form-lote')) mostrarLote();
     if (t.id === 'p-monto') {
