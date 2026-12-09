@@ -1,9 +1,10 @@
 /**
- * Mis tareas — avisos diarios por correo (Google Apps Script).
+ * Mis tareas — avisos diarios por correo y notificaciones en el celular (Google Apps Script).
  *
  * La app guarda los datos en Firebase (Firestore). Este script, cada mañana:
  *  1. Lee de Firestore los pagos y tareas de cada persona que usa la app.
- *  2. Le envía un correo con lo que vence en 3 días, mañana, hoy y lo vencido.
+ *  2. Le envía un correo con lo que vence en 3 días, mañana, hoy y lo vencido,
+ *     y una notificación a cada celular/PC donde activó las notificaciones en la app.
  *  3. (Opcional) Copia todo a esta Hoja de Google, como respaldo fácil de ver.
  *  4. (Opcional) Crea eventos en tu Google Calendar.
  *
@@ -31,7 +32,10 @@ var CONFIG = {
   CALENDARIO_PAGOS: false,
   // true = también crea eventos para las fechas de entrega de las tareas laborales.
   CALENDARIO_TAREAS: false,
-  // Opcional: enlace a tu app (GitHub Pages) para incluirlo en el correo.
+  // true = además del correo, envía una notificación a los dispositivos donde la activaste
+  // (app ▸ Ajustes ▸ Notificaciones). Usa Firebase Cloud Messaging, gratis. Guía: paso 8.
+  NOTIFICACIONES: true,
+  // Opcional: enlace a tu app (GitHub Pages) para incluirlo en el correo y al tocar la notificación.
   URL_APP: '',
 };
 // =======================================================================
@@ -82,6 +86,17 @@ function instalar() {
 /** Envía ahora mismo el correo (aunque no haya nada que avisar), para probar. */
 function probarCorreo() {
   enviarRecordatorios(true);
+}
+
+/** Envía ahora mismo una notificación de prueba a tus dispositivos con las notificaciones activadas. */
+function probarNotificacion() {
+  revisarConfig_();
+  var u = usuarioPrincipal_(leerUsuarios_());
+  if (!u) { Logger.log('Aún nadie ha entrado a la app con Google.'); return; }
+  var n = Object.keys(u.dispositivos).length;
+  if (!n) { Logger.log('No hay dispositivos con notificaciones. En la app: Ajustes ▸ Notificaciones ▸ Activar notificaciones.'); return; }
+  var ok = enviarPush_(u, { titulo: 'Mis tareas', cuerpo: 'Prueba: así te llegarán los avisos de las 8 a. m.', tag: 'prueba' });
+  Logger.log('Notificación de prueba enviada a ' + ok + ' de ' + n + (n === 1 ? ' dispositivo.' : ' dispositivos.'));
 }
 
 /** Copia ahora mismo tus tareas y pagos de Firebase a esta Hoja de Google. */
@@ -188,7 +203,14 @@ function listar_(ruta) {
 function leerUsuarios_() {
   return listar_('usuarios').map(function (d) {
     var o = desdeFirestore_({ mapValue: { fields: d.fields || {} } });
-    return { id: d.name.split('/').pop(), correo: String(o.correo || ''), nombre: String(o.nombre || ''), diasQuincena: Array.isArray(o.diasQuincena) ? o.diasQuincena : null };
+    var disp = {};
+    if (o.dispositivosPush && typeof o.dispositivosPush === 'object') {
+      Object.keys(o.dispositivosPush).forEach(function (k) {
+        var x = o.dispositivosPush[k];
+        if (x && x.token) disp[k] = { token: String(x.token), nombre: String(x.nombre || k) };
+      });
+    }
+    return { id: d.name.split('/').pop(), correo: String(o.correo || ''), nombre: String(o.nombre || ''), diasQuincena: Array.isArray(o.diasQuincena) ? o.diasQuincena : null, dispositivos: disp };
   });
 }
 
@@ -264,6 +286,9 @@ function enviarRecordatorios(forzar) {
     }
 
     var avisos = calcularAvisos(pagos, tareas, hoy, u.diasQuincena);
+    if (CONFIG.NOTIFICACIONES && avisos.total && Object.keys(u.dispositivos).length) {
+      try { enviarPush_(u, armarPush(avisos, hoy)); } catch (e) { Logger.log('No se pudo enviar la notificación: ' + e); }
+    }
     var destino = CONFIG.CORREO || u.correo;
     if (!destino || (!avisos.total && !forzar)) return;
     var msj = armarCorreo(avisos, hoy, CONFIG.URL_APP);
@@ -396,6 +421,81 @@ function armarCorreo(av, hoy, urlApp) {
   }
   html += '<p style="margin-top:20px;font-size:12px;color:#5B6270">Recibes este correo porque activaste los avisos en Mis tareas. Para dejar de recibirlos, borra el activador "enviarRecordatorios" en Apps Script.</p></div>';
   return { asunto: asunto, html: html, texto: texto };
+}
+
+// ---------------------------------------------------------------------------
+// Notificaciones en el celular (Firebase Cloud Messaging, API HTTP v1)
+// ---------------------------------------------------------------------------
+
+/** Texto corto de la notificación: el mismo asunto del correo y hasta 4 renglones. Función pura. */
+function armarPush(av, hoy) {
+  var titulo = armarCorreo(av, hoy, '').asunto;
+  var cuando = { vencidos: 'vencido', hoy: 'hoy', manana: 'mañana', tres: 'en 3 días' };
+  var lineas = [];
+  ['vencidos', 'hoy', 'manana', 'tres'].forEach(function (k) {
+    av[k].forEach(function (a) {
+      var it = a.item;
+      var c = k === 'vencidos' ? (a.tipo === 'tarea' ? 'vencida' : a.tipo === 'cobro' ? 'atrasado' : 'vencido') : cuando[k];
+      if (a.tipo === 'cobro') lineas.push('Te paga ' + it.contraparte + ' · ' + dinero_(it.monto) + ' (' + c + ')');
+      else if (a.tipo === 'pago') lineas.push(it.concepto + ' · ' + dinero_(it.monto) + ' (' + c + ')');
+      else lineas.push('Entrega: ' + it.titulo + ' (' + c + ')');
+    });
+  });
+  var cuerpo = lineas.slice(0, 4).join('\n') + (lineas.length > 4 ? '\ny ' + (lineas.length - 4) + ' más' : '');
+  if (!cuerpo && av.quincena) cuerpo = av.quincena.pagos.length ? 'Toca para ver qué pagar antes del ' + fechaLarga_(av.quincena.hasta) + '.' : 'Estás al día.';
+  return { titulo: titulo, cuerpo: cuerpo || 'Toca para ver tus avisos.', tag: 'avisos-' + hoy };
+}
+
+/** Envía la notificación a cada dispositivo de la persona. Devuelve a cuántos llegó. */
+function enviarPush_(u, msj) {
+  var ok = 0;
+  Object.keys(u.dispositivos).forEach(function (id) {
+    var disp = u.dispositivos[id];
+    var cuerpo = { message: {
+      token: disp.token,
+      data: { titulo: String(msj.titulo), cuerpo: String(msj.cuerpo), tag: String(msj.tag || 'avisos'), url: String(CONFIG.URL_APP || '') },
+      webpush: { headers: { Urgency: 'high', TTL: '86400' } },
+    } };
+    var r = llamarGoogle_('https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(CONFIG.FIREBASE_PROYECTO) + '/messages:send', 'post', cuerpo);
+    var codigo = r.getResponseCode(), texto = r.getContentText();
+    if (codigo === 200) { ok++; return; }
+    if (codigo === 404 || /UNREGISTERED|registration token is not a valid/i.test(texto)) {
+      // El dispositivo desinstaló la app o desactivó las notificaciones: se olvida.
+      Logger.log('Dispositivo sin notificaciones (' + disp.nombre + '): se quita de la lista.');
+      borrarDispositivo_(u.id, id);
+      return;
+    }
+    if (codigo === 403 && /SERVICE_DISABLED|has not been used|is disabled/i.test(texto)) {
+      throw new Error('Falta activar la API "Firebase Cloud Messaging API" en tu proyecto (paso 8.6 de la guía). Detalle: ' + texto.slice(0, 200));
+    }
+    if (codigo === 401 || codigo === 403) {
+      throw new Error('Google no dio permiso para enviar notificaciones. Ejecuta "instalar" otra vez y acepta los permisos, con la cuenta dueña del proyecto de Firebase (paso 8.7). Detalle: ' + texto.slice(0, 200));
+    }
+    Logger.log('Notificación a ' + disp.nombre + ' falló (' + codigo + '): ' + texto.slice(0, 300));
+  });
+  return ok;
+}
+
+/** Quita un dispositivo de usuarios/{uid}.dispositivosPush. */
+function borrarDispositivo_(uid, idDisp) {
+  var url = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(CONFIG.FIREBASE_PROYECTO) +
+    '/databases/(default)/documents/usuarios/' + encodeURIComponent(uid) +
+    '?updateMask.fieldPaths=' + encodeURIComponent('dispositivosPush.`' + idDisp + '`');
+  var r = llamarGoogle_(url, 'patch', { fields: {} });
+  if (r.getResponseCode() !== 200) Logger.log('No se pudo quitar el dispositivo: ' + r.getContentText().slice(0, 200));
+}
+
+/** Llamada a una API de Google con tu cuenta (mismo truco de proyecto de cuota que Firestore). */
+function llamarGoogle_(url, metodo, cuerpo) {
+  var r;
+  for (var intento = 0; intento < 2; intento++) {
+    var cab = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+    if (usarProyectoDeCuota_) cab['X-Goog-User-Project'] = CONFIG.FIREBASE_PROYECTO;
+    r = UrlFetchApp.fetch(url, { method: metodo, contentType: 'application/json', payload: JSON.stringify(cuerpo), headers: cab, muteHttpExceptions: true });
+    if (r.getResponseCode() === 403 && usarProyectoDeCuota_ && /USER_PROJECT_DENIED|serviceusage/i.test(r.getContentText())) { usarProyectoDeCuota_ = false; continue; }
+    return r;
+  }
+  return r;
 }
 
 // ---------------------------------------------------------------------------
@@ -614,4 +714,4 @@ function quincenaSiguiente(iso, dias) { return quincenasCerca(iso, dias).filter(
 function quincenaDe(iso, dias) { var l = quincenasCerca(iso, dias).filter(function (x) { return x <= iso; }); return l[l.length - 1]; }
 
 // Para las pruebas automáticas en Node (no afecta a Apps Script).
-if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo, desdeFirestore_: desdeFirestore_, mezclar_: mezclar_, conExtras_: conExtras_, columnasDe_: columnasDe_, celda_: celda_, escribirTodo_: escribirTodo_, fechaQuincena: fechaQuincena, festivosColombia: festivosColombia };
+if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo, armarPush: armarPush, desdeFirestore_: desdeFirestore_, mezclar_: mezclar_, conExtras_: conExtras_, columnasDe_: columnasDe_, celda_: celda_, escribirTodo_: escribirTodo_, fechaQuincena: fechaQuincena, festivosColombia: festivosColombia };

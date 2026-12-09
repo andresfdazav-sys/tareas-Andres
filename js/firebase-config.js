@@ -24,3 +24,11 @@ const firebaseConfig = {
 };
 
 window.FIREBASE_CONFIG = firebaseConfig;
+
+// ============================================================================
+//  Notificaciones en el celular (opcional, gratis). Guía: paso 8.
+//  En Firebase: ⚙ Configuración del proyecto ▸ Cloud Messaging ▸ "Certificados
+//  push web" ▸ Generar par de claves. Copia la clave (empieza con "B…") y pégala
+//  en lugar de PEGA_AQUI. Tampoco es una contraseña: es pública.
+// ============================================================================
+window.FCM_VAPID_KEY = 'PEGA_AQUI';

@@ -1,6 +1,6 @@
 // Service worker: guarda la app para abrirla sin conexión.
 // Cambia VERSION cada vez que publiques cambios para que los teléfonos se actualicen.
-const VERSION = 'mis-tareas-v28';
+const VERSION = 'mis-tareas-v29';
 const ARCHIVOS = [
   './', './index.html', './css/app.css', './js/firebase-config.js', './js/fechas.js', './js/quincenas.js', './js/store.js', './js/deudas.js', './js/excel.js', './js/app.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
@@ -40,4 +40,34 @@ self.addEventListener('fetch', (e) => {
       return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))
   );
+});
+
+// ---------------------------------------------------------------------------
+// Notificaciones push: el Apps Script de las 8 a. m. las envía por Firebase Cloud
+// Messaging como mensajes de datos { titulo, cuerpo, url, tag }; aquí se muestran.
+// ---------------------------------------------------------------------------
+self.addEventListener('push', (e) => {
+  let j = {};
+  try { j = e.data ? e.data.json() : {}; } catch (err) { j = { data: { cuerpo: e.data ? e.data.text() : '' } }; }
+  const d = j.data || j;
+  const n = j.notification || {};
+  const titulo = d.titulo || n.title || 'Mis tareas';
+  e.waitUntil(self.registration.showNotification(titulo, {
+    body: d.cuerpo || n.body || 'Tienes avisos pendientes.',
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    tag: d.tag || 'avisos',
+    renotify: true,
+    data: { url: d.url || './#/hoy' },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const destino = new URL((e.notification.data && e.notification.data.url) || './#/hoy', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ventanas) => {
+    const abierta = ventanas.find((v) => v.url.startsWith(self.registration.scope));
+    if (abierta) return abierta.focus().then((v) => (v && 'navigate' in v ? v.navigate(destino) : v));
+    return self.clients.openWindow(destino);
+  }));
 });

@@ -185,7 +185,7 @@
   // Firebase: sesión con Google y sincronización en tiempo real
   // ---------------------------------------------------------------------------
 
-  const nube = { auth: null, db: null, fs: null, au: null, uid: null, cancelar: [], instantaneas: {} };
+  const nube = { app: null, auth: null, db: null, fs: null, au: null, uid: null, cancelar: [], instantaneas: {} };
 
   async function iniciarNube() {
     let appM, authM, fsM;
@@ -213,7 +213,7 @@
       authM.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
       fsM.connectFirestoreEmulator(db, '127.0.0.1', 8080);
     }
-    Object.assign(nube, { auth, db, fs: fsM, au: authM });
+    Object.assign(nube, { app, auth, db, fs: fsM, au: authM });
 
     authM.getRedirectResult(auth).catch((e) => { estado.error = textoErrorEntrada(e); avisar(); });
     authM.onAuthStateChanged(auth, (u) => {
@@ -239,6 +239,7 @@
       escucharPerfil();
       avisar();
       migrarLocal(false);
+      renovarPush();
     });
   }
 
@@ -314,6 +315,113 @@
 
   async function salir() {
     if (nube.auth) await nube.au.signOut(nube.auth);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Notificaciones push en este dispositivo (Firebase Cloud Messaging, gratis).
+  // La app guarda el "token" del dispositivo en usuarios/{uid}.dispositivosPush y el
+  // Apps Script de las 8 a. m. le envía ahí los mismos avisos del correo.
+  // ---------------------------------------------------------------------------
+
+  const VAPID = String(window.FCM_VAPID_KEY || '');
+  const LS_PUSH = 'mt.push'; // { id, token } de este dispositivo cuando las notificaciones están activas
+
+  function idDispositivo() {
+    const p = leer(LS_PUSH, {});
+    if (p.id) return p.id;
+    const id = 'd' + nuevoId();
+    escribir(LS_PUSH, { id });
+    return id;
+  }
+
+  function nombreDispositivo() {
+    const ua = navigator.userAgent || '';
+    const so = /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iPod/i.test(ua) ? 'iPhone/iPad' : /Windows/i.test(ua) ? 'Windows' : /Mac/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'Otro';
+    const nav = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navegador';
+    return nav + ' en ' + so;
+  }
+
+  // 'sin-soporte' | 'instalar-iphone' | 'falta-clave' | 'sin-cuenta' | 'bloqueadas' | 'activas' | 'apagadas'
+  function estadoPush() {
+    const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    const instalada = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    if (!('serviceWorker' in navigator) || !('Notification' in window) || !('PushManager' in window)) {
+      return ios && !instalada ? 'instalar-iphone' : 'sin-soporte';
+    }
+    if (!VAPID || /PEGA/i.test(VAPID)) return 'falta-clave';
+    if (!nube.uid) return 'sin-cuenta';
+    if (Notification.permission === 'denied') return 'bloqueadas';
+    return Notification.permission === 'granted' && leer(LS_PUSH, {}).token ? 'activas' : 'apagadas';
+  }
+
+  let mensajeria = null;
+  async function obtenerToken() {
+    if (!mensajeria) {
+      const mM = await import(SDK + 'firebase-messaging.js');
+      mensajeria = { m: mM, msg: mM.getMessaging(nube.app) };
+    }
+    const reg = await navigator.serviceWorker.ready;
+    const token = await mensajeria.m.getToken(mensajeria.msg, { vapidKey: VAPID, serviceWorkerRegistration: reg });
+    if (!token) throw new Error('Firebase no entregó el código del dispositivo.');
+    return token;
+  }
+
+  async function guardarToken(token) {
+    const id = idDispositivo();
+    escribir(LS_PUSH, { id, token });
+    const { doc, setDoc } = nube.fs;
+    await setDoc(doc(nube.db, 'usuarios', nube.uid), {
+      dispositivosPush: { [id]: { token, nombre: nombreDispositivo(), actualizado: new Date().toISOString() } },
+    }, { merge: true });
+  }
+
+  /** Pide permiso y registra este dispositivo. Devuelve el nuevo estado o lanza un error con texto para Andrés. */
+  async function activarPush() {
+    const ahora = estadoPush();
+    if (!['apagadas', 'activas'].includes(ahora)) return ahora;
+    const permiso = await Notification.requestPermission();
+    if (permiso !== 'granted') { avisar(); return estadoPush(); }
+    try {
+      await guardarToken(await obtenerToken());
+    } catch (e) {
+      throw new Error('No se pudieron activar: ' + (e && e.message ? e.message : e));
+    }
+    avisar();
+    return estadoPush();
+  }
+
+  async function desactivarPush() {
+    const p = leer(LS_PUSH, {});
+    escribir(LS_PUSH, { id: p.id });
+    if (p.token) {
+      try {
+        await obtenerToken(); // carga Firebase Messaging si aún no estaba
+        await mensajeria.m.deleteToken(mensajeria.msg);
+      } catch (e) { /* ya no existía o sin conexión: el Apps Script lo borra cuando falle */ }
+    }
+    if (nube.uid && p.id) {
+      const { doc, updateDoc, deleteField } = nube.fs;
+      await updateDoc(doc(nube.db, 'usuarios', nube.uid), { ['dispositivosPush.' + p.id]: deleteField() }).catch(() => {});
+    }
+    avisar();
+  }
+
+  // Al abrir la app: si las notificaciones están activas, revisa que el token siga igual
+  // (Firebase lo cambia a veces) y lo vuelve a guardar en la cuenta con la que se entró.
+  async function renovarPush() {
+    if (estadoPush() !== 'activas') return;
+    try {
+      const token = await obtenerToken();
+      await guardarToken(token);
+    } catch (e) { /* sin conexión: se intenta la próxima vez */ }
+  }
+
+  /** Muestra una notificación de prueba en este dispositivo (sin pasar por internet). */
+  async function probarNotificacion() {
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification('Mis tareas', {
+      body: 'Así se verán tus avisos de pagos y entregas.', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'prueba',
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -424,6 +532,7 @@
     conectado: () => !!nube.uid,
     datosEnDispositivo: hayDatosLocales,
     pasarDatosDelDispositivo: () => migrarLocal(true),
+    estadoPush, activarPush, desactivarPush, probarNotificacion,
     alCambiar(fn) { oyentes.add(fn); return () => oyentes.delete(fn); },
     alMensaje(fn) { oyentesMensaje.add(fn); return () => oyentesMensaje.delete(fn); },
   };
