@@ -141,16 +141,26 @@ crea una Hoja nueva en https://sheets.new y ponle de nombre `Mis tareas (datos)`
    [`apps-script/appsscript.json`](apps-script/appsscript.json).
 4. Abre **Código.gs** (o `Code.gs`), borra todo y pega el contenido de
    [`apps-script/Code.gs`](apps-script/Code.gs).
-5. Arriba, en `FIREBASE_PROYECTO: 'PEGA_AQUI'`, cambia `PEGA_AQUI` por el **ID del proyecto**
-   (es el `projectId` del paso 2, por ejemplo `mis-tareas-xxxxx`). Opcional: en `URL_APP`
-   pega el enlace de la app para que el correo traiga el botón "Abrir Mis tareas".
+5. Arriba, `FIREBASE_PROYECTO` ya trae tu proyecto (`tareas-andres-9262d`); no lo cambies.
+   Opcional: en `URL_APP` pega el enlace de la app para que el correo traiga el botón
+   "Abrir Mis tareas".
 6. Toca 💾 **Guardar**.
 7. En la lista de funciones de arriba elige **instalar** y toca **▶ Ejecutar**.
 8. Google pide permisos: **Revisar permisos ▸** tu cuenta **▸ Configuración avanzada ▸ Ir a
    Mis tareas (no seguro) ▸ Permitir**. (Sale "no seguro" porque el programa es tuyo y no está
    publicado; es normal.)
-9. Abajo, en el registro, debe decir **"Conexión con Firebase correcta"** y **"Aviso diario programado"**.
+9. Abajo, en el registro, debe decir **"Conexión con Firebase correcta"**, **"Aviso diario programado"**
+   y **"Copia a la Hoja programada cada 2 horas"**.
 10. Para probar, elige **probarCorreo** y toca **▶ Ejecutar**. Te debe llegar un correo.
+11. Vuelve a la Hoja y recárgala. Verás las pestañas **Tareas**, **Pagos** y **Estado**, y un menú
+    nuevo **Mis tareas ▸ Copiar ahora desde la app** para ponerla al día cuando quieras.
+
+**Importante:** la app guarda en Firebase al instante; la Hoja es una **copia** que se actualiza
+cada 2 horas (o al instante con el menú). La pestaña **Estado** dice cuándo fue la última copia y, si
+falló, el motivo.
+
+**Cada vez que se actualice `Code.gs` en el repositorio**, repite los pasos 3, 4, 6 y 7
+(pegar los dos archivos, guardar y ejecutar `instalar`).
 
 Cada mañana, entre las 8 y las 9 a. m. (hora de Bogotá), te llega un correo con los pagos que
 vencen en 3 días, mañana y hoy, lo vencido sin pagar y las tareas con aviso. Si no hay nada,
@@ -166,7 +176,8 @@ implementaciones ▸ Archivar**. Ya no se necesita la clave secreta.
 | --- | --- |
 | `CORREO` | A qué correo llegan los avisos. Vacío = el de tu cuenta de Google. |
 | `HORA_AVISO` | Hora del correo (0 a 23). Si la cambias, ejecuta `instalar` otra vez. |
-| `COPIA_EN_HOJA` | `true` = copia tus datos a esta Hoja cada mañana (pestañas Tareas y Pagos). Para copiar ya mismo, ejecuta `copiarAHojaAhora`. |
+| `COPIA_EN_HOJA` | `true` = copia tus datos a esta Hoja (pestañas Tareas, Pagos y Estado). Para copiar ya mismo, usa el menú **Mis tareas ▸ Copiar ahora** de la Hoja. |
+| `COPIA_CADA_HORAS` | Cada cuántas horas se copia a la Hoja (1, 2, 4, 6, 8 o 12). Si lo cambias, ejecuta `instalar` otra vez. |
 | `CALENDARIO_PAGOS` / `CALENDARIO_TAREAS` | `true` = crea eventos en tu Google Calendar. |
 | `URL_APP` | Enlace de la app para el botón del correo. |
 
@@ -182,6 +193,8 @@ implementaciones ▸ Archivar**. Ya no se necesita la clave secreta.
 | "Firebase no dejó guardar…" o "no deja leer tus datos" | Las reglas no están publicadas o se pegaron mal (paso 4.5 a 4.7). |
 | En la app instalada del iPhone no abre la ventana de Google | Abre la app en Safari, entra con Google allí y luego vuelve a abrir la app instalada. |
 | Apps Script: "Falta el ID de tu proyecto de Firebase" | Paso 7.5. |
+| La Hoja no cambia | Mira la pestaña **Estado**. Si no existe, el paso 7 no se ha hecho con el `Code.gs` nuevo. Si dice ERROR, sigue lo que indique el detalle. |
+| "Falta el permiso para leer Firebase" | No se pegó `appsscript.json` (pasos 7.2 y 7.3). Pégalo y ejecuta `instalar` otra vez. |
 | Apps Script: "Firebase no dio permiso" | Abre Apps Script con la misma cuenta de Google con la que creaste el proyecto de Firebase. |
 | Apps Script: "No se encontró el proyecto o la base de datos" | Revisa el ID del proyecto (paso 7.5) y que hayas creado Firestore (paso 4). |
 | No llega el correo | Revisa Spam. En Apps Script ▸ Ejecuciones mira si `enviarRecordatorios` dio error. Recuerda que si no hay nada que avisar, no llega correo. |

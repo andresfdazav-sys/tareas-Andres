@@ -6,6 +6,27 @@
   <title>Mis tareas</title>
   <meta name="description" content="Tareas laborales y pagos del mes, con recordatorios.">
   <meta name="theme-color" content="#1F4FC7">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Modo oscuro: se aplica antes de pintar para que no parpadee. Preferencia en Ajustes (sistema, claro u oscuro).
+    (function () {
+      var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      function pref() { try { return localStorage.getItem('mt.tema') || 'sistema'; } catch (e) { return 'sistema'; } }
+      function aplicar() {
+        var p = pref();
+        var oscuro = p === 'oscuro' || (p === 'sistema' && mq && mq.matches);
+        document.documentElement.dataset.tema = oscuro ? 'oscuro' : 'claro';
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', oscuro ? '#0F1218' : '#1F4FC7');
+      }
+      window.temaApp = {
+        pref: pref,
+        elegir: function (p) { try { localStorage.setItem('mt.tema', p); } catch (e) {} aplicar(); }
+      };
+      if (mq) { if (mq.addEventListener) mq.addEventListener('change', aplicar); else if (mq.addListener) mq.addListener(aplicar); }
+      aplicar();
+    })();
+  </script>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -16,7 +37,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=25">
+  <link rel="stylesheet" href="css/app.css?v=26">
 </head>
 <body>
   <a class="saltar" href="#vista">Saltar al contenido</a>
@@ -48,11 +69,11 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/firebase-config.js?v=25"></script>
-  <script src="js/fechas.js?v=25"></script>
-  <script src="js/quincenas.js?v=25"></script>
-  <script src="js/store.js?v=25"></script>
-  <script src="js/deudas.js?v=25"></script>
-  <script src="js/app.js?v=25"></script>
+  <script src="js/firebase-config.js?v=26"></script>
+  <script src="js/fechas.js?v=26"></script>
+  <script src="js/quincenas.js?v=26"></script>
+  <script src="js/store.js?v=26"></script>
+  <script src="js/deudas.js?v=26"></script>
+  <script src="js/app.js?v=26"></script>
 </body>
 </html>
