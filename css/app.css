@@ -660,6 +660,19 @@ img, svg, video { max-width: 100%; }
 .gr-cat .meta { font-size: 12px; color: var(--suave); }
 .gr-pct { min-width: 38px; text-align: right; font-weight: 500; }
 .graficas .totales strong { font-size: clamp(16px, 5.4vw, 20px); }
+/* Plan para salir de deudas */
+.plan-deudas { background: var(--superficie); border: 1px solid var(--borde); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.plan-deudas .monto-fila { justify-content: flex-start; align-items: center; }
+.plan-deudas .monto-fila .campo { flex: 1 1 auto; min-width: 0; max-width: 220px; }
+.plan-deudas .opciones-pago { margin-top: 0; }
+.plan-deudas .opciones-pago > div { border: 2px solid transparent; }
+.plan-deudas .opciones-pago > div.elegido { border-color: var(--primario); }
+.plan-deudas .opciones-pago .chip { vertical-align: middle; }
+a.vinculo { text-decoration: none; margin-top: 0; }
+.lista-plan-deudas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lista-plan-deudas .fila-cat-cab { align-items: center; gap: 10px; }
+.lista-plan-deudas .fila-cat-cab strong { white-space: nowrap; }
+.fila-plan.foco { border-color: var(--primario); box-shadow: 0 0 0 1px var(--primario); }
 /* ---------- modo oscuro (data-tema lo pone el script del <head>) ---------- */
 :root[data-tema="oscuro"] {
   color-scheme: dark;
