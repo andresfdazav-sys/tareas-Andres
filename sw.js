@@ -1,8 +1,8 @@
 // Service worker: guarda la app para abrirla sin conexión.
 // Cambia VERSION cada vez que publiques cambios para que los teléfonos se actualicen.
-const VERSION = 'mis-tareas-v27';
+const VERSION = 'mis-tareas-v28';
 const ARCHIVOS = [
-  './', './index.html', './css/app.css', './js/firebase-config.js', './js/fechas.js', './js/quincenas.js', './js/store.js', './js/deudas.js', './js/app.js',
+  './', './index.html', './css/app.css', './js/firebase-config.js', './js/fechas.js', './js/quincenas.js', './js/store.js', './js/deudas.js', './js/excel.js', './js/app.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 // Librerías de Firebase (versión fija): se guardan la primera vez para abrir la app sin señal.
