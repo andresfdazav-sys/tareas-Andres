@@ -138,3 +138,42 @@ assert.strictEqual(pushQ.cuerpo, 'Estás al día.');
 const pushC = armarPush(avC, '2026-12-15');
 assert.match(pushC.cuerpo, /Te paga Juan · \$ 200\.000 \(hoy\)/);
 console.log('OK: notificación push');
+// Copia a la Hoja: una hoja nueva trae 26 columnas y 1000 filas; Pagos usa más columnas y puede tener más filas.
+{
+  const { escribirTodo_, conExtras_, desdeFirestore_: dfs } = ctx.module.exports;
+  function hojaFalsa(nombre) {
+    const h = { nombre, maxC: 26, maxR: 1000, celdas: {} };
+    const rango = (r, c, nr, nc) => {
+      if (r + nr - 1 > h.maxR || c + nc - 1 > h.maxC) throw new Error('Rango fuera de la hoja ' + nombre + ': ' + (c + nc - 1) + ' col / ' + (r + nr - 1) + ' filas');
+      const o = {
+        setValues(v) { v.forEach((fila, i) => fila.forEach((x, j) => { h.celdas[(r + i) + ':' + (c + j)] = x; })); return o; },
+        setFontWeight() { return o; }, setNumberFormat() { return o; },
+        clearContent() { Object.keys(h.celdas).forEach((k) => { const [a] = k.split(':').map(Number); if (a >= r) delete h.celdas[k]; }); return o; },
+      };
+      return o;
+    };
+    return Object.assign(h, {
+      getRange: rango, setFrozenRows() {}, getMaxRows: () => h.maxR, getMaxColumns: () => h.maxC,
+      getLastRow: () => Math.max(0, ...Object.keys(h.celdas).map((k) => Number(k.split(':')[0]))),
+      getLastColumn: () => Math.max(0, ...Object.keys(h.celdas).map((k) => Number(k.split(':')[1]))),
+      insertColumnsAfter(_, n) { h.maxC += n; }, insertRowsAfter(_, n) { h.maxR += n; },
+    });
+  }
+  const hojas = {};
+  const libro = { getSheetByName: (n) => hojas[n] || null, insertSheet: (n) => (hojas[n] = hojaFalsa(n)) };
+  hojas.Pagos = hojaFalsa('Pagos'); // hoja de la versión anterior, con 26 columnas
+  ctx.Utilities = { formatDate: () => '2026-12-09' };
+  const fs = { mapValue: { fields: { concepto: { stringValue: 'Tuya · cuota 1 de 3' }, monto: { integerValue: '50000' }, fecha: { stringValue: '2026-12-20' },
+    planFrecuencia: { stringValue: 'mensual' }, proxima: { mapValue: { fields: { saldoCap: { integerValue: '9' } } } } } } };
+  const lista = Array.from({ length: 1200 }, (_, i) => conExtras_(Object.assign(dfs(fs), { id: 'p' + i }), 'pago'));
+  escribirTodo_(libro, 'pago', lista);
+  const h = hojas.Pagos;
+  const titulos = []; for (let c = 1; c <= h.maxC; c++) if (h.celdas['1:' + c] !== undefined) titulos.push(h.celdas['1:' + c]);
+  assert.ok(titulos.length >= 37, 'todas las columnas, incluidas las nuevas');
+  assert.ok(titulos.includes('planFrecuencia') && titulos.includes('proxima'));
+  assert.strictEqual(h.celdas['1201:1'], 'p1199');
+  assert.strictEqual(h.celdas['2:' + (titulos.indexOf('proxima') + 1)], '{"saldoCap":9}');
+  escribirTodo_(libro, 'tarea', [conExtras_({ id: 't1', titulo: 'Informe' }, 'tarea')]); // hoja nueva
+  assert.strictEqual(hojas.Tareas.celdas['2:2'], 'Informe');
+  console.log('OK: copia a la Hoja con más de 26 columnas y 1000 filas');
+}

@@ -8,21 +8,26 @@
  *  3. (Opcional) Copia todo a esta Hoja de Google, como respaldo fácil de ver.
  *  4. (Opcional) Crea eventos en tu Google Calendar.
  *
- * Primera vez: escribe el ID de tu proyecto de Firebase abajo y ejecuta `instalar`.
+ * Primera vez: pega también appsscript.json y ejecuta `instalar` (paso 7 de la guía).
+ * Para copiar a la Hoja en cualquier momento: menú "Mis tareas ▸ Copiar ahora" en la Hoja.
  * La guía completa está en GUIA.md del repositorio (paso 7).
  */
 
 // ===================== AJUSTES (puedes cambiarlos) =====================
 var CONFIG = {
   // ID del proyecto de Firebase (Configuración del proyecto ▸ General ▸ "ID del proyecto").
-  FIREBASE_PROYECTO: 'PEGA_AQUI',
+  FIREBASE_PROYECTO: 'tareas-andres-9262d',
   // Correo que recibe los recordatorios. Vacío = el correo con el que entras a la app.
   CORREO: '',
   // Hora del correo diario (0–23), en la zona horaria de abajo.
   HORA_AVISO: 8,
   ZONA: 'America/Bogota',
-  // true = cada mañana copia tus tareas y pagos a esta Hoja de Google (pestañas "Tareas" y "Pagos").
+  // true = copia tus tareas y pagos a esta Hoja de Google (pestañas "Tareas", "Pagos" y "Estado").
   COPIA_EN_HOJA: true,
+  // Cada cuántas horas se copia a la Hoja (1, 2, 4, 6, 8 o 12). La app guarda en Firebase al instante;
+  // la Hoja es una copia que se pone al día con esta frecuencia. Cada copia lee todos tus datos y el plan
+  // gratis de Firebase da 50.000 lecturas al día: no bajes de 2 horas si tienes muchas cuotas. Si lo cambias, ejecuta `instalar` otra vez.
+  COPIA_CADA_HORAS: 2,
   // true = crea eventos de día completo en tu Google Calendar para cada pago.
   CALENDARIO_PAGOS: false,
   // true = también crea eventos para las fechas de entrega de las tareas laborales.
@@ -59,13 +64,17 @@ function instalar() {
     (usuarios.length ? ' (' + usuarios.map(function (u) { return u.correo; }).join(', ') + ')' : ' — entra a la app con Google al menos una vez.'));
 
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'enviarRecordatorios') ScriptApp.deleteTrigger(t);
+    var f = t.getHandlerFunction();
+    if (f === 'enviarRecordatorios' || f === 'copiarAHojaAhora' || f === 'copiaProgramada') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('enviarRecordatorios').timeBased().everyDays(1)
     .atHour(CONFIG.HORA_AVISO).inTimezone(CONFIG.ZONA).create();
   Logger.log('Aviso diario programado entre las ' + CONFIG.HORA_AVISO + ':00 y las ' + (CONFIG.HORA_AVISO + 1) + ':00 (' + CONFIG.ZONA + ').');
 
   if (CONFIG.COPIA_EN_HOJA) {
+    var horas = [1, 2, 4, 6, 8, 12].indexOf(Number(CONFIG.COPIA_CADA_HORAS)) >= 0 ? Number(CONFIG.COPIA_CADA_HORAS) : 2;
+    ScriptApp.newTrigger('copiaProgramada').timeBased().everyHours(horas).create();
+    Logger.log('Copia a la Hoja programada cada ' + horas + (horas === 1 ? ' hora.' : ' horas.'));
     var libro = obtenerLibro_();
     PropertiesService.getScriptProperties().setProperty('LIBRO_ID', libro.getId());
     copiarAHojaAhora();
@@ -92,14 +101,58 @@ function probarNotificacion() {
 
 /** Copia ahora mismo tus tareas y pagos de Firebase a esta Hoja de Google. */
 function copiarAHojaAhora() {
-  revisarConfig_();
-  var u = usuarioPrincipal_(leerUsuarios_());
-  if (!u) { Logger.log('Aún nadie ha entrado a la app con Google: no hay nada que copiar.'); return; }
   var libro = obtenerLibro_();
   PropertiesService.getScriptProperties().setProperty('LIBRO_ID', libro.getId());
-  escribirTodo_(libro, 'tarea', leerColeccion_(u.id, 'tarea'));
-  escribirTodo_(libro, 'pago', leerColeccion_(u.id, 'pago'));
-  Logger.log('Copiado a ' + libro.getUrl());
+  try {
+    revisarConfig_();
+    var u = usuarioPrincipal_(leerUsuarios_());
+    if (!u) throw new Error('Aún nadie ha entrado a la app con Google con esta misma cuenta: no hay nada que copiar.');
+    var tareas = leerColeccion_(u.id, 'tarea'), pagos = leerColeccion_(u.id, 'pago');
+    escribirTodo_(libro, 'tarea', tareas);
+    escribirTodo_(libro, 'pago', pagos);
+    anotarEstado_(libro, true, tareas.length + ' tareas y ' + pagos.length + ' pagos de ' + u.correo);
+    Logger.log('Copiado a ' + libro.getUrl());
+  } catch (e) {
+    anotarEstado_(libro, false, String(e && e.message || e));
+    throw e;
+  }
+}
+
+/** La ejecuta el activador cada COPIA_CADA_HORAS horas. */
+function copiaProgramada() {
+  if (CONFIG.COPIA_EN_HOJA) copiarAHojaAhora();
+}
+
+/** Menú "Mis tareas" en la Hoja, para copiar sin abrir Apps Script. */
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi().createMenu('Mis tareas')
+      .addItem('Copiar ahora desde la app', 'copiarDesdeMenu')
+      .addItem('Enviar correo de prueba', 'probarCorreo')
+      .addToUi();
+  } catch (e) { /* script independiente: sin menú */ }
+}
+
+function copiarDesdeMenu() {
+  try {
+    copiarAHojaAhora();
+    SpreadsheetApp.getActive().toast('Listo: la Hoja ya tiene lo último de la app.', 'Mis tareas', 5);
+  } catch (e) {
+    SpreadsheetApp.getUi().alert('No se pudo copiar', String(e && e.message || e), SpreadsheetApp.getUi().ButtonSet.OK);
+  }
+}
+
+/** Pestaña "Estado": cuándo fue la última copia y si hubo error, para verlo sin abrir Apps Script. */
+function anotarEstado_(libro, ok, detalle) {
+  try {
+    var hoja = libro.getSheetByName('Estado') || libro.insertSheet('Estado');
+    var ahora = Utilities.formatDate(new Date(), CONFIG.ZONA, 'yyyy-MM-dd HH:mm');
+    var filas = [['Última revisión', ahora], ['Resultado', ok ? 'Copia correcta' : 'ERROR'], ['Detalle', detalle]];
+    if (ok) filas.push(['Última copia correcta', ahora]);
+    hoja.getRange(1, 1, filas.length, 2).setValues(filas);
+    hoja.getRange(1, 1, 4, 1).setFontWeight('bold');
+    hoja.getRange(2, 2).setFontColor(ok ? '#1B6E3A' : '#B3261E').setFontWeight('bold');
+  } catch (e) { Logger.log('No se pudo escribir la pestaña Estado: ' + e); }
 }
 
 function revisarConfig_() {
@@ -129,6 +182,7 @@ function pedirFirestore_(ruta, params) {
     if (codigo === 403 && usarProyectoDeCuota_) { usarProyectoDeCuota_ = false; continue; }
     var texto = r.getContentText();
     if (codigo === 404) throw new Error('No se encontró el proyecto o la base de datos de Firebase "' + CONFIG.FIREBASE_PROYECTO + '". Revisa el ID y que hayas creado Firestore (pasos 1 y 4 de la guía).');
+    if (codigo === 403 && /SCOPE|scope/.test(texto)) throw new Error('Falta el permiso para leer Firebase: pega también el archivo appsscript.json (paso 7.2 y 7.3 de la guía) y vuelve a ejecutar instalar.');
     if (codigo === 403) throw new Error('Firebase no dio permiso. Usa en Apps Script la misma cuenta de Google con la que creaste el proyecto de Firebase. Detalle: ' + texto.slice(0, 300));
     throw new Error('Firestore respondió ' + codigo + ': ' + texto.slice(0, 300));
   }
@@ -165,7 +219,7 @@ function leerColeccion_(uid, tipo) {
   return listar_('usuarios/' + encodeURIComponent(uid) + '/' + COLECCIONES[tipo]).map(function (d) {
     var o = desdeFirestore_({ mapValue: { fields: d.fields || {} } });
     if (!o.id) o.id = d.name.split('/').pop();
-    return mezclar_({}, o, tipo);
+    return conExtras_(o, tipo);
   });
 }
 
@@ -221,7 +275,11 @@ function enviarRecordatorios(forzar) {
           var libro = obtenerLibro_();
           escribirTodo_(libro, 'tarea', tareas);
           escribirTodo_(libro, 'pago', pagos);
-        } catch (e) { Logger.log('No se pudo copiar a la Hoja: ' + e); }
+          anotarEstado_(libro, true, tareas.length + ' tareas y ' + pagos.length + ' pagos de ' + u.correo);
+        } catch (e) {
+          Logger.log('No se pudo copiar a la Hoja: ' + e);
+          try { anotarEstado_(obtenerLibro_(), false, String(e && e.message || e)); } catch (e2) { /* sin Hoja */ }
+        }
       }
       if (CONFIG.CALENDARIO_PAGOS) sincronizarCalendario_(pagos, 'pago');
       if (CONFIG.CALENDARIO_TAREAS) sincronizarCalendario_(tareas, 'tarea');
@@ -498,10 +556,17 @@ function obtenerLibro_() {
   return activo || SpreadsheetApp.create('Mis tareas (datos)');
 }
 
+/** Una hoja nueva trae solo 26 columnas (A–Z); Pagos usa más, así que se agregan las que falten. */
+function asegurarColumnas_(hoja, n) {
+  var max = hoja.getMaxColumns();
+  if (max < n) hoja.insertColumnsAfter(max, n - max);
+}
+
 function prepararHoja_(libro, tipo) {
   var hoja = libro.getSheetByName(HOJAS[tipo]);
   if (!hoja) hoja = libro.insertSheet(HOJAS[tipo]);
   var cols = COLUMNAS[tipo];
+  asegurarColumnas_(hoja, cols.length);
   hoja.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
   hoja.setFrozenRows(1);
   // Texto plano para que Sheets no convierta fechas ni ids.
@@ -509,6 +574,29 @@ function prepararHoja_(libro, tipo) {
   var iMonto = cols.indexOf('monto');
   if (iMonto >= 0) hoja.getRange(2, iMonto + 1, hoja.getMaxRows() - 1, 1).setNumberFormat('#,##0');
   return hoja;
+}
+
+/** Columnas conocidas normalizadas + los campos nuevos que la app haya agregado (para no perder datos en la Hoja). */
+function conExtras_(o, tipo) {
+  var r = mezclar_({}, o, tipo);
+  Object.keys(o).forEach(function (k) {
+    if (COLUMNAS[tipo].indexOf(k) < 0) r[k] = o[k] === null || o[k] === undefined ? '' : o[k];
+  });
+  return r;
+}
+
+/** Columnas de la Hoja: las de siempre y, al final, cualquier campo nuevo que traigan los datos. */
+function columnasDe_(tipo, lista) {
+  var cols = COLUMNAS[tipo].slice(), extra = {};
+  lista.forEach(function (o) { Object.keys(o).forEach(function (k) { if (cols.indexOf(k) < 0) extra[k] = true; }); });
+  return cols.concat(Object.keys(extra).sort());
+}
+
+function celda_(v) {
+  if (v === undefined || v === null) return '';
+  if (Array.isArray(v)) return v.length ? JSON.stringify(v) : '';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return v;
 }
 
 function mezclar_(previo, nuevo, tipo) {
@@ -541,17 +629,19 @@ function leerLista_(v) {
 }
 
 function escribirTodo_(libro, tipo, lista) {
+  var cols = columnasDe_(tipo, lista);
   var hoja = libro.getSheetByName(HOJAS[tipo]) || prepararHoja_(libro, tipo);
-  var cols = COLUMNAS[tipo];
+  asegurarColumnas_(hoja, cols.length);
   // Reescribe los títulos por si la hoja es de una versión anterior (columnas nuevas).
   hoja.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
   var ultima = hoja.getLastRow();
   if (ultima > 1) hoja.getRange(2, 1, ultima - 1, Math.max(cols.length, hoja.getLastColumn())).clearContent();
   if (!lista.length) return;
+  if (hoja.getMaxRows() < lista.length + 1) hoja.insertRowsAfter(hoja.getMaxRows(), lista.length + 1 - hoja.getMaxRows());
   var filas = lista.map(function (o) {
     return cols.map(function (c) {
       if (CAMPOS_JSON.indexOf(c) >= 0) { var l = leerLista_(o[c]); return l.length ? JSON.stringify(l) : ''; }
-      return o[c] === undefined ? '' : o[c];
+      return celda_(o[c]);
     });
   });
   var rango = hoja.getRange(2, 1, filas.length, cols.length);
@@ -624,4 +714,4 @@ function quincenaSiguiente(iso, dias) { return quincenasCerca(iso, dias).filter(
 function quincenaDe(iso, dias) { var l = quincenasCerca(iso, dias).filter(function (x) { return x <= iso; }); return l[l.length - 1]; }
 
 // Para las pruebas automáticas en Node (no afecta a Apps Script).
-if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo, armarPush: armarPush, desdeFirestore_: desdeFirestore_, mezclar_: mezclar_, fechaQuincena: fechaQuincena, festivosColombia: festivosColombia };
+if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo, armarPush: armarPush, desdeFirestore_: desdeFirestore_, mezclar_: mezclar_, conExtras_: conExtras_, columnasDe_: columnasDe_, celda_: celda_, escribirTodo_: escribirTodo_, fechaQuincena: fechaQuincena, festivosColombia: festivosColombia };
