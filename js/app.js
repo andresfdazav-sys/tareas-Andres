@@ -1960,12 +1960,22 @@
       '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div>' +
       '</form>' +
       seccionCategorias() +
+      seccionApariencia() +
       '<section class="bloque"><h2 class="h-sub">Cuenta y sincronización</h2>' + cuenta + '</section>' +
       '<section class="bloque"><h2 class="h-sub">Copia de seguridad</h2><div class="pie-form">' +
       '<button type="button" class="btn secundario" data-accion="exportar">Descargar copia</button>' +
       '<label class="btn secundario" for="importar">Restaurar copia</label><input id="importar" type="file" accept="application/json,.json" class="oculto"></div></section>' +
       (eventoInstalar ? '<section class="bloque"><h2 class="h-sub">Instalar</h2><button type="button" class="btn" data-accion="instalar">Instalar Mis tareas</button></section>' : '') +
       '</div>';
+  }
+
+  // Modo oscuro: la preferencia es de cada dispositivo (localStorage), la aplica el script del <head>.
+  function seccionApariencia() {
+    const actual = window.temaApp ? window.temaApp.pref() : 'sistema';
+    const op = [['sistema', 'Como el sistema'], ['claro', 'Claro'], ['oscuro', 'Oscuro']];
+    return '<section class="bloque"><fieldset class="campo-grupo cats-elegir"><legend class="h-sub">Apariencia</legend><div class="chips">' +
+      op.map(([v, t]) => '<label class="chip-radio"><input type="radio" name="tema-app" value="' + v + '"' + (v === actual ? ' checked' : '') + '><span>' + t + '</span></label>').join('') +
+      '</div><p class="ayuda-campo">“Como el sistema” cambia solo entre claro y oscuro según tu celular o PC.</p></fieldset></section>';
   }
 
   // Ajustes no se redibuja entero (para no borrar lo que estés escribiendo): solo la lista de categorías.
@@ -2360,6 +2370,7 @@
   $vista.addEventListener('change', (e) => {
     const t = e.target;
     if (t.id === 'tema-filtro') { ui.temaFiltro = t.value; render(); }
+    if (t.name === 'tema-app' && window.temaApp) window.temaApp.elegir(t.value);
     if (t.dataset && t.dataset.cat) renombrarCategoria(t.dataset.cat, t.value);
     if (t.type === 'radio' && t.closest('.segmentado')) {
       t.closest('.segmentado').querySelectorAll('.seg').forEach((l) => {
