@@ -1956,11 +1956,58 @@
       '</form>' +
       seccionCategorias() +
       '<section class="bloque"><h2 class="h-sub">Cuenta y sincronización</h2>' + cuenta + '</section>' +
+      seccionPush() +
       '<section class="bloque"><h2 class="h-sub">Copia de seguridad</h2><div class="pie-form">' +
       '<button type="button" class="btn secundario" data-accion="exportar">Descargar copia</button>' +
       '<label class="btn secundario" for="importar">Restaurar copia</label><input id="importar" type="file" accept="application/json,.json" class="oculto"></div></section>' +
       (eventoInstalar ? '<section class="bloque"><h2 class="h-sub">Instalar</h2><button type="button" class="btn" data-accion="instalar">Instalar Mis tareas</button></section>' : '') +
       '</div>';
+  }
+
+  // Notificaciones push en este dispositivo.
+  let pushOcupado = false;
+  function seccionPush() {
+    if (!S.configurado()) return '';
+    const e = S.estadoPush();
+    const textos = {
+      'sin-soporte': 'Este navegador no permite notificaciones. En Android usa Chrome; en el PC, Chrome o Edge.',
+      'instalar-iphone': 'En iPhone las notificaciones solo funcionan con la app instalada: en Safari toca Compartir ▸ Agregar a inicio, ábrela desde ese ícono y vuelve aquí.',
+      'falta-clave': 'Falta un paso en Firebase para poder activarlas (paso 8 de la <a href="' + GUIA + '#8-activar-las-notificaciones-en-el-celular" target="_blank" rel="noopener">guía</a>).',
+      'sin-cuenta': 'Entra con Google para activarlas.',
+      bloqueadas: 'Las notificaciones están bloqueadas para esta app. Actívalas en los ajustes del navegador (candado o ⓘ junto a la dirección ▸ Permisos ▸ Notificaciones) y vuelve aquí.',
+      activas: 'Activadas en este dispositivo. Cada mañana, entre las 8 y las 9 a. m., te llega un aviso con los pagos que vencen en 3 días, mañana y hoy, lo vencido, las entregas y el día de quincena.',
+      apagadas: 'Recibe en este dispositivo los mismos avisos del correo de las 8 a. m. Actívalas en cada celular, tablet o PC donde las quieras.',
+    };
+    let botones = '';
+    if (e === 'apagadas') botones = '<button type="button" class="btn" data-accion="push-activar"' + (pushOcupado ? ' disabled' : '') + '>' + (pushOcupado ? 'Activando…' : 'Activar notificaciones') + '</button>';
+    if (e === 'activas') botones = '<button type="button" class="btn secundario" data-accion="push-probar">Probar</button>' +
+      '<button type="button" class="btn secundario" data-accion="push-desactivar"' + (pushOcupado ? ' disabled' : '') + '>Desactivar</button>';
+    return '<section class="bloque" id="push"><h2 class="h-sub">Notificaciones</h2><p class="ayuda">' + textos[e] + '</p>' +
+      (botones ? '<div class="pie-form">' + botones + '</div>' : '') + '</section>';
+  }
+  function refrescarPush() {
+    const sec = document.getElementById('push');
+    if (sec) sec.outerHTML = seccionPush();
+  }
+  async function accionPush(accion) {
+    if (accion === 'push-probar') {
+      S.probarNotificacion().catch((e) => toast('No se pudo mostrar: ' + (e && e.message ? e.message : e)));
+      return;
+    }
+    pushOcupado = true; refrescarPush();
+    try {
+      if (accion === 'push-activar') {
+        const r = await S.activarPush();
+        toast(r === 'activas' ? 'Notificaciones activadas en este dispositivo' : r === 'bloqueadas' ? 'Bloqueaste las notificaciones' : 'No se activaron');
+      } else {
+        await S.desactivarPush();
+        toast('Notificaciones desactivadas en este dispositivo');
+      }
+    } catch (e) {
+      toast(e && e.message ? e.message : String(e));
+    } finally {
+      pushOcupado = false; refrescarPush();
+    }
   }
 
   // Ajustes no se redibuja entero (para no borrar lo que estés escribiendo): solo la lista de categorías.
@@ -2061,7 +2108,7 @@
     const esForm = r.vista.startsWith('form') || r.vista === 'ajustes';
     // No redibujar un formulario abierto cuando llegan datos de la sincronización.
     if (esForm && ultimaVista === location.hash && $vista.querySelector('form')) {
-      if (r.vista === 'ajustes') refrescarCategorias();
+      if (r.vista === 'ajustes') { refrescarCategorias(); refrescarPush(); }
       actualizarMarco(r);
       return;
     }
@@ -2163,6 +2210,7 @@
       case 'pasar-datos': el.disabled = true; S.pasarDatosDelDispositivo().finally(() => { el.disabled = false; }); break;
       case 'exportar': exportar(); break;
       case 'instalar': if (eventoInstalar) { eventoInstalar.prompt(); eventoInstalar = null; } break;
+      case 'push-activar': case 'push-desactivar': case 'push-probar': accionPush(acc); break;
       default: break;
     }
   });

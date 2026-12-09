@@ -170,6 +170,46 @@ implementaciones ▸ Archivar**. Ya no se necesita la clave secreta.
 | `CALENDARIO_PAGOS` / `CALENDARIO_TAREAS` | `true` = crea eventos en tu Google Calendar. |
 | `URL_APP` | Enlace de la app para el botón del correo. |
 
+## 8. Activar las notificaciones en el celular
+
+Además del correo, el mismo programa de las 8 a. m. puede mandar una notificación a tu celular
+(o tablet o PC) con los pagos que vencen, lo vencido, las entregas y el día de quincena. Usa
+Firebase Cloud Messaging, que es gratis en el plan Spark. Necesitas haber hecho el paso 7.
+
+**En Firebase (una sola vez):**
+
+1. Abre https://console.firebase.google.com, entra a tu proyecto y toca ⚙ **Configuración del
+   proyecto ▸ Cloud Messaging**.
+2. Baja hasta **Configuración web ▸ Certificados push web** y toca **Generar par de claves**.
+3. Copia la clave que aparece (un texto largo que empieza con `B`).
+4. En GitHub abre [`js/firebase-config.js`](js/firebase-config.js), toca el lápiz ✏️, cambia
+   `PEGA_AQUI` (al final, en `FCM_VAPID_KEY`) por esa clave y guarda (**Commit changes**).
+   También puedes pegarle la clave a Claude en el chat para que la ponga.
+5. Espera 1 o 2 minutos a que GitHub Pages publique el cambio.
+6. Revisa que la API esté encendida: abre
+   https://console.cloud.google.com/apis/library/fcm.googleapis.com, elige tu proyecto arriba y,
+   si sale el botón **Habilitar**, tócalo. (Si dice **Administrar**, ya está.)
+
+**En Apps Script (una sola vez):**
+
+7. Pega otra vez [`apps-script/appsscript.json`](apps-script/appsscript.json) y
+   [`apps-script/Code.gs`](apps-script/Code.gs) como en el paso 7.3 y 7.4 (vuelve a poner tu
+   `FIREBASE_PROYECTO` y `URL_APP`), guarda y ejecuta **instalar**. Google pide un permiso nuevo
+   ("Enviar mensajes a través de Firebase Cloud Messaging"): acéptalo.
+
+**En cada celular, tablet o PC:**
+
+8. Abre la app, ve a **Ajustes ▸ Notificaciones ▸ Activar notificaciones** y toca **Permitir**.
+   Con **Probar** ves cómo se ve una.
+   - **iPhone:** solo funciona con la app instalada en la pantalla de inicio (iOS 16.4 o más
+     nuevo). Instálala (paso 6), ábrela desde el ícono y actívalas allí.
+9. Para probar el envío real, en Apps Script elige **probarNotificacion** y toca **▶ Ejecutar**.
+   En el registro debe decir "Notificación de prueba enviada a 1 de 1 dispositivo".
+
+Desde ese día, cada mañana entre las 8 y las 9 a. m. te llega la notificación (solo si hay algo que
+avisar). Al tocarla se abre la app. Para dejar de recibirlas en un dispositivo: **Ajustes ▸
+Notificaciones ▸ Desactivar**. Para apagarlas en todos: en Code.gs pon `NOTIFICACIONES: false`.
+
 ---
 
 ## Si algo falla
@@ -184,6 +224,10 @@ implementaciones ▸ Archivar**. Ya no se necesita la clave secreta.
 | Apps Script: "Falta el ID de tu proyecto de Firebase" | Paso 7.5. |
 | Apps Script: "Firebase no dio permiso" | Abre Apps Script con la misma cuenta de Google con la que creaste el proyecto de Firebase. |
 | Apps Script: "No se encontró el proyecto o la base de datos" | Revisa el ID del proyecto (paso 7.5) y que hayas creado Firestore (paso 4). |
+| Ajustes dice "Falta un paso en Firebase" en Notificaciones | Falta la clave del paso 8.1 a 8.5. |
+| Apps Script: "Falta activar la API Firebase Cloud Messaging API" | Paso 8.6. |
+| Apps Script: "Google no dio permiso para enviar notificaciones" | Paso 8.7: pega el `appsscript.json` nuevo y ejecuta `instalar` otra vez. |
+| La notificación no llega al celular | Revisa que en Ajustes diga "Activadas en este dispositivo" y que el celular no tenga la app en ahorro de batería. Ejecuta `probarNotificacion` y mira el registro. |
 | No llega el correo | Revisa Spam. En Apps Script ▸ Ejecuciones mira si `enviarRecordatorios` dio error. Recuerda que si no hay nada que avisar, no llega correo. |
 
 ### ¿Cuánto cuesta?

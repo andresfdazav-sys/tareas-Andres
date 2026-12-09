@@ -7,7 +7,7 @@ const vm = require('vm');
 const codigo = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
 const ctx = { module: { exports: {} } };
 vm.runInNewContext(codigo, ctx);
-const { calcularAvisos, armarCorreo } = ctx.module.exports;
+const { calcularAvisos, armarCorreo, armarPush } = ctx.module.exports;
 
 const hoy = '2026-12-01';
 const pagos = [
@@ -124,3 +124,17 @@ assert.match(msjC.texto, /Te paga Juan · \$ 200\.000/);
 assert.match(msjC.texto, /cuota 2 de 5/);
 assert.match(msjC.texto, /Para pagar hoy \(incluye vencidos\): \$ 50\.000/); // solo el Agua vencida, no el cobro
 console.log('OK: préstamos en el correo');
+
+// Notificación push: título = asunto del correo; cuerpo corto con hasta 4 renglones.
+const push = armarPush(calcularAvisos(pagos, tareas, hoy), hoy);
+assert.strictEqual(push.titulo, armarCorreo(calcularAvisos(pagos, tareas, hoy), hoy, '').asunto);
+assert.strictEqual(push.cuerpo.split('\n').length, 5); // 4 renglones + "y N más"
+assert.match(push.cuerpo, /Agua · \$ 50\.000 \(vencido\)/);
+assert.match(push.cuerpo, /y \d+ más$/);
+assert.strictEqual(push.tag, 'avisos-' + hoy);
+const pushQ = armarPush(calcularAvisos([], [], '2026-12-15', [15, 30]), '2026-12-15');
+assert.match(pushQ.titulo, /Hoy llega tu quincena/);
+assert.strictEqual(pushQ.cuerpo, 'Estás al día.');
+const pushC = armarPush(avC, '2026-12-15');
+assert.match(pushC.cuerpo, /Te paga Juan · \$ 200\.000 \(hoy\)/);
+console.log('OK: notificación push');
