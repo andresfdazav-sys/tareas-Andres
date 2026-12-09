@@ -610,3 +610,62 @@ img, svg, video { max-width: 100%; }
 }
 /* Totales arriba de Pagos y de Cuotas: el monto nunca se parte; en celulares angostos baja un poco de tamaño. */
 .totales strong { white-space: nowrap; font-size: clamp(16px, 5.4vw, 20px); }
+
+/* ---------- modo oscuro (data-tema lo pone el script del <head>) ---------- */
+:root[data-tema="oscuro"] {
+  color-scheme: dark;
+  --fondo: #0F1218;
+  --superficie: #181C24;
+  --texto: #E7EAF0;
+  --texto-2: #CDD2DB;
+  --suave: #9AA2B1;
+  --borde: #262C37;
+  --borde-2: #2D3441;
+  --borde-campo: #3B4352;
+  --gris-chip: #252B36;
+  --gris-chip-texto: #CDD2DB;
+  --columna: #141820;
+  --primario: #7FA6FF;
+  --primario-osc: #A9C3FF;
+  --primario-claro: #1D2842;
+  --urgente: #EF5350;
+  --urgente-texto: #FF8A80;
+  --urgente-fondo: #3B1C1E;
+  --urgente-tarjeta: #23181B;
+  --urgente-borde: #5E2B2E;
+  --pronto: #F0A040;
+  --pronto-texto: #FFB870;
+  --pronto-fondo: #3A2A15;
+  --ok: #5CCB86;
+  --ok-fondo: #15301F;
+  --sobre-claro: #0F1218;
+}
+/* Fondos claros (primario y texto) llevan letra oscura en modo oscuro. */
+[data-tema="oscuro"] .btn, [data-tema="oscuro"] .btn:hover,
+[data-tema="oscuro"] .fab, [data-tema="oscuro"] .fab:hover,
+[data-tema="oscuro"] .dia.hoy .num,
+[data-tema="oscuro"] .check input:checked + .caja-check,
+[data-tema="oscuro"] .filtro.activo, [data-tema="oscuro"] .seg.activo,
+[data-tema="oscuro"] .chip-radio input:checked + span,
+[data-tema="oscuro"] .pill.u-urgente.fuerte { color: var(--sobre-claro); }
+[data-tema="oscuro"] .btn.secundario, [data-tema="oscuro"] .btn.secundario:hover { color: var(--texto); }
+[data-tema="oscuro"] .btn.peligro, [data-tema="oscuro"] .btn.peligro:hover { color: var(--urgente-texto); }
+[data-tema="oscuro"] .fab { box-shadow: 0 6px 16px rgba(0, 0, 0, .5); }
+[data-tema="oscuro"] .resumen { background: #1E3A8A; color: #FFFFFF; }
+[data-tema="oscuro"] .barra-progreso { background: #2F4FA8; }
+[data-tema="oscuro"] .barra-progreso.fina { background: #2A303C; }
+[data-tema="oscuro"] .btn-pagado { background: #1F7A43; color: #FFFFFF; }
+[data-tema="oscuro"] .btn-pagado:hover { background: #26904F; }
+[data-tema="oscuro"] .toast { background: #2A303C; color: var(--texto); }
+[data-tema="oscuro"] .campo.auto { background: #1F242E; }
+[data-tema="oscuro"] .campo:focus { box-shadow: 0 0 0 3px rgba(127, 166, 255, .25); }
+[data-tema="oscuro"] .pista { background: #4A5263; }
+[data-tema="oscuro"] .dia.fuera .num { color: #5E6675; }
+[data-tema="oscuro"] .check + .check, [data-tema="oscuro"] .sub-item, [data-tema="oscuro"] .sg-item,
+[data-tema="oscuro"] .caja .tarjeta, [data-tema="oscuro"] .caja .vacio { border-color: var(--borde); }
+[data-tema="oscuro"] .nav-lateral a:not(.activo) { color: var(--texto-2); }
+[data-tema="oscuro"] .columna-k.sobre { background: #1D2842; }
+[data-tema="oscuro"] .calendario.grande .dia { border-color: var(--borde); }
+[data-tema="oscuro"] .calendario.grande .dia:hover, [data-tema="oscuro"] .calendario.grande .dia.fuera { background: #141820; }
+[data-tema="oscuro"] .dialogo { background: var(--superficie); color: var(--texto); box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
+[data-tema="oscuro"] .dialogo::backdrop { background: rgba(0, 0, 0, .6); }
