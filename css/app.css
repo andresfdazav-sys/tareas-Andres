@@ -624,6 +624,68 @@ img, svg, video { max-width: 100%; }
 .cab-escritorio + .pie-busqueda { margin-bottom: 12px; }
 @media (max-width: 359px) { .selects-busqueda { grid-template-columns: 1fr; } }
 
+/* ---------- Gráficas (pagos por mes, categorías y deudas) ---------- */
+.graficas { --gr-pagado: var(--primario-osc); --gr-falta: #7D9BE3; --gr-linea: var(--primario); --gr-relleno: rgba(31, 79, 199, 0.10); }
+.caja-gr { background: var(--superficie); border: 1px solid var(--borde); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.caja-gr h2 { font-size: 17px; font-weight: 600; }
+.caja-gr > .meta { font-size: 13px; color: var(--suave); }
+.caja-gr .filtros { margin: 0; padding: 0; }
+.caja-gr .seccion { margin-top: 8px; }
+.gr-leyenda { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--suave); }
+.gr-leyenda span { display: inline-flex; align-items: center; gap: 6px; }
+.gr-leyenda i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.gr-c-pagado { background: var(--gr-pagado); }
+.gr-c-falta { background: var(--gr-falta); }
+.gr-c-linea { height: 0 !important; border-top: 2px solid var(--gr-linea); border-radius: 0 !important; width: 18px !important; }
+.gr-c-linea.punteada { border-top-style: dashed; }
+/* Área del dibujo: deja espacio a la izquierda para los montos del eje. */
+.gr-plot { position: relative; height: 180px; margin: 8px 0 0 52px; }
+.gr-linea { position: absolute; left: 0; right: 0; border-top: 1px solid var(--borde); }
+.gr-linea em { position: absolute; right: calc(100% + 6px); top: -8px; font-style: normal; font-size: 11px; color: var(--suave); white-space: nowrap; }
+.gr-cols { position: absolute; inset: 0; display: flex; gap: 2px; }
+.gr-col { flex: 1 1 0; min-width: 0; border: 0; background: none; padding: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-radius: 6px; }
+.gr-col:hover, .gr-col.activo { background: var(--primario-claro); }
+.gr-pila { width: 64%; max-width: 40px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 0; }
+.gr-pila span { display: block; width: 100%; }
+.gr-pila .gr-falta { background: var(--gr-falta); border-radius: 4px 4px 0 0; }
+.gr-pila .gr-pagado { background: var(--gr-pagado); }
+/* Separación de 2 px entre lo pagado y lo que falta; la punta de arriba va redondeada. */
+.gr-pila .gr-pagado.tope { border-radius: 4px 4px 0 0; }
+.gr-pila .gr-pagado.junta { border-top: 2px solid var(--superficie); }
+.gr-ejex { display: flex; gap: 2px; margin-left: 52px; font-size: 11px; color: var(--suave); }
+.gr-ejex span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; overflow: visible; }
+.gr-ejex span.activo { color: var(--texto); font-weight: 600; }
+.gr-ejex.linea { position: relative; height: 16px; }
+.gr-ejex.linea span { position: absolute; transform: translateX(-50%); }
+.gr-ejex.linea span:first-child { transform: none; }
+.gr-ejex.linea span:last-child { transform: translateX(-100%); }
+.gr-detalle { font-size: 13px; color: var(--texto-2); background: var(--gris-chip); border-radius: 10px; padding: 8px 12px; }
+.gr-area svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.gr-relleno { fill: var(--gr-relleno); }
+.gr-trazo { fill: none; stroke: var(--gr-linea); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.gr-trazo.punteada { stroke-dasharray: 5 4; }
+.gr-guia { stroke: var(--suave); stroke-width: 1; vector-effect: non-scaling-stroke; stroke-dasharray: 2 3; }
+.gr-punto { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--gr-linea); box-shadow: 0 0 0 2px var(--superficie); pointer-events: none; }
+.gr-toques { position: absolute; inset: 0 -4px; display: flex; }
+.gr-toques button { flex: 1 1 0; min-width: 0; border: 0; background: none; padding: 0; }
+.gr-cats { display: flex; flex-direction: column; gap: 12px; }
+.gr-cat { display: flex; flex-direction: column; gap: 6px; }
+.gr-cat .meta { font-size: 12px; color: var(--suave); }
+.gr-pct { min-width: 38px; text-align: right; font-weight: 500; }
+.graficas .totales strong { font-size: clamp(16px, 5.4vw, 20px); }
+/* Plan para salir de deudas */
+.plan-deudas { background: var(--superficie); border: 1px solid var(--borde); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.plan-deudas .monto-fila { justify-content: flex-start; align-items: center; }
+.plan-deudas .monto-fila .campo { flex: 1 1 auto; min-width: 0; max-width: 220px; }
+.plan-deudas .opciones-pago { margin-top: 0; }
+.plan-deudas .opciones-pago > div { border: 2px solid transparent; }
+.plan-deudas .opciones-pago > div.elegido { border-color: var(--primario); }
+.plan-deudas .opciones-pago .chip { vertical-align: middle; }
+a.vinculo { text-decoration: none; margin-top: 0; }
+.lista-plan-deudas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lista-plan-deudas .fila-cat-cab { align-items: center; gap: 10px; }
+.lista-plan-deudas .fila-cat-cab strong { white-space: nowrap; }
+.fila-plan.foco { border-color: var(--primario); box-shadow: 0 0 0 1px var(--primario); }
 /* ---------- modo oscuro (data-tema lo pone el script del <head>) ---------- */
 :root[data-tema="oscuro"] {
   color-scheme: dark;
@@ -682,3 +744,5 @@ img, svg, video { max-width: 100%; }
 [data-tema="oscuro"] .calendario.grande .dia:hover, [data-tema="oscuro"] .calendario.grande .dia.fuera { background: #141820; }
 [data-tema="oscuro"] .dialogo { background: var(--superficie); color: var(--texto); box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
 [data-tema="oscuro"] .dialogo::backdrop { background: rgba(0, 0, 0, .6); }
+/* Gráficas en modo oscuro */
+[data-tema="oscuro"] .graficas { --gr-pagado: #7FA6FF; --gr-falta: #34508F; --gr-relleno: rgba(127, 166, 255, 0.14); }
