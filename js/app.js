@@ -19,6 +19,10 @@
     calDia: null,
     tjMes: null, // mes del extracto que se mira en una tarjeta
     tjPre: '',
+    grRango: 6, // meses que muestran las gráficas
+    grMes: null, // mes elegido en la gráfica de pagos (AAAA-MM)
+    grCatTodo: false, // categorías de todo el periodo en vez del mes elegido
+    grDeuda: null, // punto elegido en la gráfica de deudas
     gruposAbiertos: new Set(), // grupos de compras que dejaste abiertos // tarjeta ya elegida al agregar una compra desde la tarjeta
   };
 
@@ -540,6 +544,7 @@
         [['', 'Todas']].concat(catsMes.map((c) => [c, c])).map(([k, txt]) => '<button type="button" class="filtro' + (cat === k ? ' activo' : '') + '" data-accion="filtro-cat" data-valor="' + h(k) + '" aria-pressed="' + (cat === k) + '">' + h(txt) + '</button>').join('') +
         '</div>' : '') +
       '<a class="enlace-cuotas" href="#/cuotas"><span class="crece"><strong>Cuotas y préstamos</strong><span class="meta">' + h(resumenCuotasCorto()) + '</span></span>' + icono('der', 18) + '</a>' +
+      '<a class="enlace-cuotas" href="#/graficas"><span class="crece"><strong>Gráficas</strong><span class="meta">Gastos por mes y categoría, y cómo bajan tus deudas</span></span>' + icono('der', 18) + '</a>' +
       (escritorio.matches ? '<a class="btn" href="#/pago/nuevo">+ Nuevo pago</a>' : '') + '</header>' +
       (!cat && catsMes.length > 1 ? resumenCategorias(rTodo.delMes, catsMes) : '') +
       '<div class="lista">' +
@@ -2132,12 +2137,160 @@
     return 'Todo sincronizado' + (st.ultimoSync ? ' · ' + new Date(st.ultimoSync).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : '');
   }
 
+  // ---------- vista: Gráficas (gastos por mes y categoría, y cómo bajan las deudas) ----------
+  const claveMes = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  const mesCorto = (k) => { const [a2, m2] = k.split('-').map(Number); return F.MESES[m2 - 1].slice(0, 3) + (a2 !== new Date().getFullYear() ? ' ' + String(a2).slice(2) : ''); };
+  const mesLargo = (k) => { const [a2, m2] = k.split('-').map(Number); return F.mesAnio(a2, m2 - 1); };
+  // Monto corto para los ejes: $850 mil, $1,2 M.
+  function dineroCorto(n) {
+    const v = Math.round(Number(n) || 0);
+    if (v >= 1e6) return '$' + String(Math.round(v / 1e5) / 10).replace('.', ',') + ' M';
+    if (v >= 1e3) return '$' + Math.round(v / 1e3) + ' mil';
+    return '$' + v;
+  }
+  // Tope "redondo" para el eje (1, 1,5, 2, 3, 4, 5, 6 u 8 por una potencia de 10).
+  function topeEje(max) {
+    if (max <= 0) return 1;
+    const p = Math.pow(10, Math.floor(Math.log10(max)));
+    return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map((x) => x * p).find((x) => x >= max);
+  }
+  function mesesGraficas() {
+    const n = ui.grRango, hoyD = new Date(), l = [];
+    for (let i = n - 1; i >= 0; i--) l.push(claveMes(new Date(hoyD.getFullYear(), hoyD.getMonth() - i, 1)));
+    return l;
+  }
+  // Todas las cuotas de lo que debes (compras a cuotas y préstamos que debes), con las que aún no existen
+  // en las compras del extracto (se proyectan desde el saldo).
+  function cuotasDeuda() {
+    const l = [];
+    planes('compra').concat(planes('deuda')).forEach((x) => {
+      const nombre = x.tipo === 'deuda' ? x.contraparte || x.nombre : x.contraparte || nombreSinFecha(x);
+      if (x.rodante) {
+        x.l.filter((c) => c.pagado).forEach((c) => l.push({ fecha: c.fecha, monto: Number(c.monto) || 0, pagado: true, nombre }));
+        x.proyeccion.forEach((c) => l.push({ fecha: c.fecha, monto: c.monto, pagado: false, nombre }));
+      } else x.l.forEach((c) => l.push({ fecha: c.fecha, monto: Number(c.monto) || 0, pagado: !!c.pagado, nombre }));
+    });
+    return l;
+  }
+  // Lo que faltaba (o faltará) por pagar al empezar cada mes.
+  function serieDeuda(cuotas) {
+    const hoyD = new Date(), actual = claveMes(hoyD);
+    const pend = cuotas.filter((c) => !c.pagado);
+    if (!pend.length) return null;
+    const ultima = pend.map((c) => c.fecha).sort().pop();
+    const l = [];
+    for (let i = -5; i <= 60; i++) {
+      const d = new Date(hoyD.getFullYear(), hoyD.getMonth() + i, 1), k = claveMes(d), ini = k + '-01';
+      if (ini > ultima && l.length && l[l.length - 1].valor === 0) break;
+      // Del mes actual en adelante: lo que no se ha pagado y vence ese mes o después (lo vencido se suma al mes actual).
+      const valor = k < actual ? cuotas.filter((c) => c.fecha >= ini).reduce((s, c) => s + c.monto, 0)
+        : pend.filter((c) => c.fecha >= ini || (k === actual)).reduce((s, c) => s + c.monto, 0);
+      l.push({ k, valor, futuro: k > actual, actual: k === actual });
+    }
+    return { l, ultima };
+  }
+
+  function graficaMeses(meses, sel) {
+    const datos = meses.map((k) => {
+      const delMes = pagos().filter((p) => String(p.fecha).slice(0, 7) === k);
+      const pagado = sumaMontos(delMes.filter((p) => p.pagado));
+      return { k, pagado, falta: sumaMontos(delMes) - pagado };
+    });
+    const max = topeEje(Math.max(...datos.map((x) => x.pagado + x.falta)));
+    const pct = (v) => (v / max * 100).toFixed(2) + '%';
+    const x = datos.find((d) => d.k === sel) || datos[datos.length - 1];
+    return '<div class="gr-leyenda"><span><i class="gr-c-pagado"></i>Pagado</span><span><i class="gr-c-falta"></i>Por pagar</span></div>' +
+      '<div class="gr-plot gr-barras">' +
+        [1, 0.5, 0].map((f) => '<span class="gr-linea" style="bottom:' + f * 100 + '%"><em>' + dineroCorto(max * f) + '</em></span>').join('') +
+        '<div class="gr-cols">' + datos.map((d) => '<button type="button" class="gr-col' + (d.k === x.k ? ' activo' : '') + '" data-accion="gr-mes" data-valor="' + d.k + '" aria-pressed="' + (d.k === x.k) + '" aria-label="' + h(mesLargo(d.k) + ': pagado ' + F.dinero(d.pagado) + ', por pagar ' + F.dinero(d.falta)) + '">' +
+          '<span class="gr-pila">' + (d.falta > 0 ? '<span class="gr-falta" style="height:' + pct(d.falta) + '"></span>' : '') +
+            (d.pagado > 0 ? '<span class="gr-pagado ' + (d.falta > 0 ? 'junta' : 'tope') + '" style="height:' + pct(d.pagado) + '"></span>' : '') + '</span></button>').join('') + '</div>' +
+      '</div>' +
+      '<div class="gr-ejex">' + datos.map((d) => '<span' + (d.k === x.k ? ' class="activo"' : '') + '>' + h(mesCorto(d.k)) + '</span>').join('') + '</div>' +
+      '<p class="gr-detalle"><strong>' + h(mesLargo(x.k)) + '</strong> · total ' + F.dinero(x.pagado + x.falta) + ' · pagado ' + F.dinero(x.pagado) + (x.falta > 0 ? ' · por pagar ' + F.dinero(x.falta) : '') + '</p>';
+  }
+
+  function graficaCategorias(lista) {
+    const mapa = {};
+    lista.forEach((p) => { const c = catDe(p); mapa[c] = (mapa[c] || 0) + Number(p.monto || 0); });
+    const filas = Object.keys(mapa).map((c) => ({ c, v: mapa[c] })).filter((x) => x.v > 0).sort((a2, b2) => b2.v - a2.v);
+    if (!filas.length) return vacio('No hay pagos en este periodo.');
+    const total = filas.reduce((s, x) => s + x.v, 0), max = filas[0].v;
+    return '<div class="gr-cats">' + filas.map((x) => '<div class="gr-cat"><span class="fila-cat-cab"><span class="crece">' + h(x.c) + '</span><strong>' + F.dinero(x.v) + '</strong><span class="meta gr-pct">' + Math.round(x.v / total * 100) + ' %</span></span>' +
+      '<span class="barra-cat" aria-hidden="true"><span style="width:' + Math.max(2, x.v / max * 100).toFixed(1) + '%"></span></span></div>').join('') + '</div>';
+  }
+
+  function graficaDeuda(serie, sel) {
+    const l = serie.l, n = l.length;
+    const max = topeEje(Math.max(...l.map((x) => x.valor)));
+    const X = (i) => n > 1 ? i / (n - 1) * 100 : 50, Y = (v) => 100 - v / max * 100;
+    const pts = l.map((x, i) => X(i).toFixed(2) + ',' + Y(x.valor).toFixed(2));
+    const iAct = Math.max(0, l.findIndex((x) => x.actual));
+    const pasado = pts.slice(0, iAct + 1), futuro = pts.slice(iAct);
+    const area = 'M' + X(0) + ',100 L' + pts.join(' L') + ' L' + X(n - 1) + ',100 Z';
+    const iSel = Math.min(n - 1, Math.max(0, sel == null ? iAct : sel)), s = l[iSel];
+    // Pocas etiquetas en el eje para que no se monten: inicio, hoy, la mitad de lo que falta y el final.
+    const marcas = Array.from(new Set([0, iAct, Math.round((iAct + n - 1) / 2), n - 1])).filter((i) => i === 0 || i === n - 1 || (i - 0 >= n / 6 && n - 1 - i >= n / 6) || i === iAct);
+    return '<div class="gr-leyenda"><span><i class="gr-c-linea"></i>Hasta hoy</span><span><i class="gr-c-linea punteada"></i>Si sigues pagando al día</span></div>' +
+      '<div class="gr-plot gr-area">' +
+        [1, 0.5, 0].map((f) => '<span class="gr-linea" style="bottom:' + f * 100 + '%"><em>' + dineroCorto(max * f) + '</em></span>').join('') +
+        '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' +
+          '<path class="gr-relleno" d="' + area + '"/>' +
+          '<polyline class="gr-trazo" points="' + pasado.join(' ') + '"/>' +
+          '<polyline class="gr-trazo punteada" points="' + futuro.join(' ') + '"/>' +
+          '<line class="gr-guia" x1="' + X(iSel) + '" x2="' + X(iSel) + '" y1="0" y2="100"/>' +
+        '</svg>' +
+        '<span class="gr-punto" style="left:' + X(iSel).toFixed(2) + '%;top:' + Y(s.valor).toFixed(2) + '%"></span>' +
+        '<div class="gr-toques">' + l.map((x, i) => '<button type="button" data-accion="gr-deuda" data-valor="' + i + '" aria-label="' + h(mesLargo(x.k) + ': ' + F.dinero(x.valor)) + '"></button>').join('') + '</div>' +
+      '</div>' +
+      '<div class="gr-ejex linea">' + marcas.map((i) => '<span style="left:' + X(i).toFixed(2) + '%"' + (i === iAct ? ' class="activo"' : '') + '>' + (i === iAct ? 'hoy' : h(mesCorto(l[i].k))) + '</span>').join('') + '</div>' +
+      '<p class="gr-detalle"><strong>' + h(mesLargo(s.k)) + '</strong> · ' + (s.futuro ? 'te faltaría ' : s.actual ? 'te falta ' : 'te faltaba ') + F.dinero(s.valor) + '</p>';
+  }
+
+  function deudaPorAcreedor(cuotas) {
+    const mapa = {};
+    cuotas.filter((c) => !c.pagado).forEach((c) => {
+      const m = mapa[c.nombre] = mapa[c.nombre] || { nombre: c.nombre, falta: 0, fin: '' };
+      m.falta += c.monto; if (c.fecha > m.fin) m.fin = c.fecha;
+    });
+    const filas = Object.values(mapa).sort((a2, b2) => b2.falta - a2.falta);
+    const max = filas.length ? filas[0].falta : 1;
+    return '<div class="gr-cats">' + filas.map((x) => '<div class="gr-cat"><span class="fila-cat-cab"><span class="crece">' + h(x.nombre || 'Sin nombre') + '</span><strong>' + F.dinero(x.falta) + '</strong></span>' +
+      '<span class="barra-cat" aria-hidden="true"><span style="width:' + Math.max(2, x.falta / max * 100).toFixed(1) + '%"></span></span>' +
+      '<span class="meta">Terminas en ' + h(mesLargo(x.fin.slice(0, 7)).toLowerCase()) + '</span></div>').join('') + '</div>';
+  }
+
+  function vistaGraficas() {
+    const meses = mesesGraficas();
+    const sel = meses.includes(ui.grMes) ? ui.grMes : meses[meses.length - 1];
+    const listaCat = ui.grCatTodo ? pagos().filter((p) => meses.includes(String(p.fecha).slice(0, 7))) : pagos().filter((p) => String(p.fecha).slice(0, 7) === sel);
+    const cuotas = cuotasDeuda();
+    const serie = serieDeuda(cuotas);
+    const totalPeriodo = sumaMontos(pagos().filter((p) => meses.includes(String(p.fecha).slice(0, 7))));
+    const boton = (acc, v, txt, on) => '<button type="button" class="filtro' + (on ? ' activo' : '') + '" data-accion="' + acc + '" data-valor="' + v + '" aria-pressed="' + on + '">' + h(txt) + '</button>';
+    return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + ' graficas">' +
+      '<header class="cab-form"><a href="#/pagos" class="enlace">Pagos</a><h1>Gráficas</h1><span class="relleno"></span></header>' +
+      '<div class="totales"><div><p>Pagos en ' + meses.length + ' meses</p><strong>' + F.dinero(totalPeriodo) + '</strong></div>' +
+        '<div><p>Promedio al mes</p><strong>' + F.dinero(totalPeriodo / meses.length) + '</strong></div></div>' +
+      '<div class="filtros" role="group" aria-label="Periodo">' + boton('gr-rango', 6, 'Últimos 6 meses', ui.grRango === 6) + boton('gr-rango', 12, 'Últimos 12 meses', ui.grRango === 12) + '</div>' +
+      '<section class="caja-gr"><h2>Pagos por mes</h2><p class="meta">Toca un mes para ver sus categorías.</p>' + graficaMeses(meses, sel) + '</section>' +
+      '<section class="caja-gr"><h2>Por categoría</h2>' +
+        '<div class="filtros" role="group" aria-label="Periodo de las categorías">' + boton('gr-cat', '', mesLargo(sel), !ui.grCatTodo) + boton('gr-cat', '1', 'Los ' + meses.length + ' meses', ui.grCatTodo) + '</div>' +
+        graficaCategorias(listaCat) + '</section>' +
+      '<section class="caja-gr"><h2>Cómo bajan tus deudas</h2>' +
+        (serie ? '<p class="meta">Suma de las cuotas que faltan de tus compras a cuotas y préstamos que debes. Si pagas al día, quedas libre en <strong>' + h(mesLargo(serie.ultima.slice(0, 7)).toLowerCase()) + '</strong>.</p>' +
+          graficaDeuda(serie, ui.grDeuda) + '<p class="seccion">Lo que falta por tarjeta o entidad</p>' + deudaPorAcreedor(cuotas)
+          : vacio('No tienes cuotas pendientes. Cuando agregues compras a cuotas o préstamos que debes, aquí verás cómo bajan.')) +
+      '</section></div>';
+  }
+
   // ---------- rutas ----------
   function rutaActual() {
     const partes = (location.hash || '#/hoy').replace(/^#\/?/, '').split('/');
     const [a, b] = partes;
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
     if (a === 'cuotas') return { vista: 'cuotas', seccion: 'pagos' };
+    if (a === 'graficas') return { vista: 'graficas', seccion: 'pagos' };
     if (a === 'salir-deudas') return { vista: 'plan-deudas', seccion: 'pagos' };
     if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'pagos' };
     if (a === 'tarjeta' && partes[2] === 'pegar') return { vista: 'form-lote', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
@@ -2180,6 +2333,7 @@
       case 'form-tarea': html = vistaFormTarea(r.id); break;
       case 'form-pago': html = vistaFormPago(r.id); break;
       case 'cuotas': html = vistaCuotas(); break;
+      case 'graficas': html = vistaGraficas(); break;
       case 'plan-deudas': html = vistaPlanDeudas(); break;
       case 'tarjeta': html = vistaTarjeta(r.nombre); break;
       case 'form-tarjeta': html = vistaFormTarjeta(r.nombre); break;
@@ -2218,7 +2372,7 @@
     }
     const es = $vista.querySelector('.estado-sync');
     if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
-    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', 'plan-deudas': 'Plan de deudas', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };
+    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', graficas: 'Gráficas', 'plan-deudas': 'Plan de deudas', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };
     document.title = (titulos[r.vista] || 'Hoy') + ' · Mis tareas';
   }
 
@@ -2251,6 +2405,10 @@
       case 'filtro': ui.laboralFiltro = valor; render(); break;
       case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;
       case 'filtro-cat': ui.pagosCat = valor || ''; render(); break;
+      case 'gr-rango': ui.grRango = Number(valor) || 6; render(); break;
+      case 'gr-mes': ui.grMes = valor; ui.grCatTodo = false; render(); break;
+      case 'gr-cat': ui.grCatTodo = !!valor; render(); break;
+      case 'gr-deuda': ui.grDeuda = Number(valor); render(); break;
       case 'cat-agregar': agregarCategoria(); break;
       case 'cat-borrar': if (confirmarBorrado(el)) borrarCategoria(valor); break;
       case 'cat-subir': moverCategoria(valor, -1); break;
