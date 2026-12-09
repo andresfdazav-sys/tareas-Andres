@@ -12,6 +12,10 @@
     busqueda: '',
     buscando: false,
     temaFiltro: '',
+    prioFiltro: '', // '' = todas las prioridades
+    pagosBuscando: false,
+    pagosBusqueda: '',
+    pagosEstado: '', // '' = sin filtro; 'pendiente' | 'pagado' | 'cobro'
     verAvisos: false,
     pagosMes: null,
     pagosCat: '', // '' = todas las categorías
@@ -424,12 +428,33 @@
   }
 
   // ---------- vista: Laboral ----------
+  // Texto para buscar sin importar mayúsculas ni tildes ("credito" encuentra "Crédito").
+  const normal = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  // Cada palabra escrita debe aparecer en algún lado (el orden no importa).
+  function coincide(texto, q) {
+    const t = normal(texto);
+    return normal(q).split(/\s+/).filter(Boolean).every((w) => t.includes(w));
+  }
   function filtrarBusqueda(lista) {
-    const q = ui.busqueda.trim().toLowerCase();
+    const q = ui.busqueda.trim();
     let r = lista;
-    if (q) r = r.filter((t) => (t.titulo + ' ' + (t.tema || '') + ' ' + (t.notas || '') + ' ' + listaDe(t.subtareas).map((x) => x.texto).join(' ') + ' ' + listaDe(t.seguimientos).map((x) => x.texto).join(' ')).toLowerCase().includes(q));
+    if (q) r = r.filter((t) => coincide(t.titulo + ' ' + (t.tema || '') + ' ' + (t.notas || '') + ' ' + listaDe(t.subtareas).map((x) => x.texto).join(' ') + ' ' + listaDe(t.seguimientos).map((x) => x.texto).join(' '), q));
     if (ui.temaFiltro) r = r.filter((t) => (t.tema || '') === ui.temaFiltro);
+    if (ui.prioFiltro) r = r.filter((t) => (t.prioridad || 'media') === ui.prioFiltro);
     return r;
+  }
+  const hayFiltroLaboral = () => !!(ui.busqueda.trim() || ui.temaFiltro || ui.prioFiltro);
+  function selectsLaboral() {
+    const opcionesTema = '<option value="">Tema: todos</option>' + temas().map((t) => '<option' + (t === ui.temaFiltro ? ' selected' : '') + ' value="' + h(t) + '">' + h(t) + '</option>').join('');
+    const opcionesPrio = '<option value="">Prioridad: todas</option>' + Object.keys(PRIORIDAD).map((k) => '<option value="' + k + '"' + (k === ui.prioFiltro ? ' selected' : '') + '>' + h(PRIORIDAD[k]) + '</option>').join('');
+    return '<label class="oculto" for="tema-filtro">Filtrar por tema</label><select id="tema-filtro" class="campo select">' + opcionesTema + '</select>' +
+      '<label class="oculto" for="prio-filtro">Filtrar por prioridad</label><select id="prio-filtro" class="campo select">' + opcionesPrio + '</select>';
+  }
+  function pieFiltroLaboral(n) {
+    if (!hayFiltroLaboral()) return '';
+    return '<div class="pie-busqueda"><span class="meta">' + n + (n === 1 ? ' tarea encontrada' : ' tareas encontradas') + '</span>' +
+      '<button type="button" class="enlace" data-accion="limpiar-laboral">Quitar filtros</button>' +
+      '<button type="button" class="btn secundario chico" data-accion="excel-tareas">Exportar a Excel</button></div>';
   }
   function temas() {
     return Array.from(new Set(tareas().map((t) => t.tema).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -466,8 +491,9 @@
 
     return '<div class="pagina movil">' +
       '<header class="cab columna"><div class="cab-fila"><h1>Laboral</h1>' +
-      '<button type="button" class="btn-icono" data-accion="buscar" aria-label="Buscar" aria-expanded="' + ui.buscando + '">' + icono('buscar', 20) + '</button></div>' +
-      (ui.buscando ? '<label class="oculto" for="buscar">Buscar tarea o cliente</label><input id="buscar" class="campo" type="search" placeholder="Buscar tarea o cliente" value="' + h(ui.busqueda) + '">' : '') +
+      '<button type="button" class="btn-icono' + (hayFiltroLaboral() ? ' con-filtro' : '') + '" data-accion="buscar" aria-label="Buscar y filtrar" aria-expanded="' + ui.buscando + '">' + icono('buscar', 20) + '</button></div>' +
+      (ui.buscando ? '<label class="oculto" for="buscar">Buscar tarea o cliente</label><input id="buscar" class="campo" type="search" placeholder="Buscar tarea, cliente o nota" value="' + h(ui.busqueda) + '">' +
+        '<div class="selects-busqueda">' + selectsLaboral() + '</div>' + pieFiltroLaboral(todas.length) : '') +
       '<div class="filtros">' + chips + '</div></header>' +
       '<div class="lista">' + cuerpo + '</div>' + fab('#/tarea/nueva', 'Nueva tarea') + '</div>';
   }
@@ -475,7 +501,6 @@
   function vistaKanban() {
     const todas = filtrarBusqueda(tareas());
     const cols = [['pendiente', 'Pendiente'], ['en_curso', 'En curso'], ['hecha', 'Hecha']];
-    const opcionesTema = '<option value="">Tema: todos</option>' + temas().map((t) => '<option' + (t === ui.temaFiltro ? ' selected' : '') + ' value="' + h(t) + '">' + h(t) + '</option>').join('');
     const tarjetaK = (t) => {
       const hecha = t.estado === 'hecha';
       const u = F.urgencia(t.entrega, hecha);
@@ -495,15 +520,69 @@
     }).join('');
     return '<div class="pagina">' +
       '<header class="cab-escritorio centro"><h1>Laboral</h1><div class="acciones">' +
-      '<label class="oculto" for="buscar">Buscar tarea o cliente</label><input id="buscar" class="campo buscar" type="search" placeholder="Buscar tarea o cliente" value="' + h(ui.busqueda) + '">' +
-      '<label class="oculto" for="tema-filtro">Filtrar por tema</label><select id="tema-filtro" class="campo select">' + opcionesTema + '</select>' +
+      '<label class="oculto" for="buscar">Buscar tarea o cliente</label><input id="buscar" class="campo buscar" type="search" placeholder="Buscar tarea, cliente o nota" value="' + h(ui.busqueda) + '">' +
+      selectsLaboral() +
       '<a class="btn" href="#/tarea/nueva">+ Nueva tarea</a></div></header>' +
-      '<p class="ayuda">Arrastra una tarjeta de una columna a otra para cambiar su estado.</p>' +
+      (hayFiltroLaboral() ? pieFiltroLaboral(todas.length) : '<p class="ayuda">Arrastra una tarjeta de una columna a otra para cambiar su estado.</p>') +
       '<div class="kanban">' + columnas + '</div></div>';
+  }
+
+  // ---------- búsqueda en Pagos ----------
+  // Busca en todos los meses: pagos, cuotas y lo que te deben (préstamos que hiciste).
+  const ESTADOS_PAGO = [['', 'Todos'], ['pendiente', 'Por pagar'], ['pagado', 'Pagados'], ['cobro', 'Te deben']];
+  const modoResultadosPagos = () => ui.pagosBuscando && !!(ui.pagosBusqueda.trim() || ui.pagosEstado);
+  function textoDePago(p) {
+    const v = Math.round(Number(p.monto) || 0);
+    return [p.concepto, p.planNombre, p.contraparte, p.paraPersona, p.notas, p.tipo === 'cobro' ? 'te paga préstamo cobro' : catDe(p),
+      v, v.toLocaleString('es-CO').replace(/,/g, '.'), p.fecha ? F.corta(p.fecha) + ' ' + F.MESES[F.aFecha(p.fecha).getMonth()] : ''].filter(Boolean).join(' ');
+  }
+  function resultadosPagos() {
+    const q = ui.pagosBusqueda.trim();
+    const est = ui.pagosEstado;
+    return todos().filter((p) => (!q || coincide(textoDePago(p), q)) &&
+      (!est || (est === 'pendiente' ? !p.pagado && p.tipo !== 'cobro' : est === 'pagado' ? !!p.pagado && p.tipo !== 'cobro' : p.tipo === 'cobro')) &&
+      (!ui.pagosCat || (p.tipo !== 'cobro' && catDe(p) === ui.pagosCat)))
+      .sort((x, y) => String(x.fecha || '9999').localeCompare(String(y.fecha || '9999')));
+  }
+  function buscadorPagos(catsFiltro) {
+    return '<label class="oculto" for="buscar-pagos">Buscar pagos</label><input id="buscar-pagos" class="campo" type="search" placeholder="Concepto, entidad, persona o valor" value="' + h(ui.pagosBusqueda) + '">' +
+      '<div class="filtros" role="group" aria-label="Filtrar por estado">' +
+      ESTADOS_PAGO.map(([k, txt]) => '<button type="button" class="filtro' + (ui.pagosEstado === k ? ' activo' : '') + '" data-accion="estado-pagos" data-valor="' + k + '" aria-pressed="' + (ui.pagosEstado === k) + '">' + h(txt) + '</button>').join('') + '</div>' +
+      (catsFiltro.length ? '<label class="oculto" for="cat-buscar">Filtrar por categoría</label><select id="cat-buscar" class="campo select">' +
+        '<option value="">Categoría: todas</option>' + catsFiltro.map((c) => '<option value="' + h(c) + '"' + (c === ui.pagosCat ? ' selected' : '') + '>' + h(c) + '</option>').join('') + '</select>' : '');
+  }
+  const MAX_RESULTADOS = 200;
+  function vistaResultadosPagos() {
+    const l = resultadosPagos();
+    const cats = Array.from(new Set(categorias().concat(pagos().map(catDe)))).filter((c) => pagos().some((p) => catDe(p) === c));
+    const total = sumaMontos(l);
+    const pend = sumaMontos(l.filter((p) => !p.pagado));
+    const grupos = [];
+    l.slice(0, MAX_RESULTADOS).forEach((p) => {
+      const k = String(p.fecha || '').slice(0, 7) || 'sin';
+      const g = grupos.find((x) => x.k === k);
+      if (g) g.l.push(p); else grupos.push({ k, l: [p] });
+    });
+    const tituloMes = (k) => (k === 'sin' ? 'Sin fecha' : textoMes(k));
+    const cuerpo = grupos.map((g) => '<p class="seccion seccion-q"><span>' + h(tituloMes(g.k)) + ' · ' + g.l.length + '</span><span>' + F.dinero(sumaMontos(g.l)) + '</span></p>' +
+      g.l.map((p) => (p.pagado ? filaPagado(p) : tarjetaPago(p))).join('')).join('');
+    return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
+      '<header class="cab columna"><div class="cab-fila"><h1>Pagos</h1>' +
+      '<button type="button" class="btn-icono con-filtro" data-accion="buscar-pagos" aria-label="Cerrar búsqueda" aria-expanded="true">' + icono('x', 20) + '</button></div>' +
+      buscadorPagos(cats) +
+      '<div class="totales"><div><p>' + l.length + (l.length === 1 ? ' resultado' : ' resultados') + '</p><strong>' + F.dinero(total) + '</strong></div>' +
+      '<div><p>' + (ui.pagosEstado === 'cobro' ? 'Por recibir' : 'Por pagar') + '</p><strong class="' + (pend > 0 ? 't-urgente' : 't-ok') + '">' + F.dinero(pend) + '</strong></div></div>' +
+      '<div class="pie-busqueda"><span class="meta">En todos los meses</span><button type="button" class="enlace" data-accion="limpiar-pagos">Quitar filtros</button>' +
+      (l.length ? '<button type="button" class="btn secundario chico" data-accion="excel-pagos">Exportar a Excel</button>' : '') + '</div>' +
+      '</header>' +
+      '<div class="lista">' + (l.length ? cuerpo : vacio('No hay pagos que coincidan con la búsqueda.')) +
+      (l.length > MAX_RESULTADOS ? '<p class="ayuda">Se muestran los primeros ' + MAX_RESULTADOS + '. Exporta a Excel para verlos todos.</p>' : '') + '</div>' +
+      (escritorio.matches ? '' : fab('#/pago/nuevo', 'Nuevo pago')) + '</div>';
   }
 
   // ---------- vista: Pagos ----------
   function vistaPagos() {
+    if (modoResultadosPagos()) return vistaResultadosPagos();
     const hoyD = new Date();
     if (!ui.pagosMes) ui.pagosMes = { a: hoyD.getFullYear(), m: hoyD.getMonth() };
     const { a, m } = ui.pagosMes;
@@ -531,9 +610,11 @@
 
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab columna"><div class="cab-fila"><h1>Pagos</h1>' +
+      '<button type="button" class="btn-icono buscar-pagos" data-accion="buscar-pagos" aria-label="Buscar y filtrar pagos" aria-expanded="' + ui.pagosBuscando + '">' + icono('buscar', 20) + '</button>' +
       '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-pagos" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
       '<span>' + h(F.nombreMes(m)) + (a !== hoyD.getFullYear() ? ' ' + a : '') + '</span>' +
       '<button type="button" class="btn-icono plano" data-accion="mes-pagos" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
+      (ui.pagosBuscando ? buscadorPagos([]) : '') +
       '<div class="totales"><div><p>' + (cat ? 'Total ' + h(cat) : 'Total del mes') + '</p><strong>' + F.dinero(r.total) + '</strong></div>' +
       '<div><p>Por pagar</p><strong class="' + (porPagar > 0 ? 't-urgente' : 't-ok') + '">' + F.dinero(porPagar) + '</strong></div></div>' +
       (catsMes.length > 1 || cat ? '<div class="filtros" role="group" aria-label="Filtrar por categoría">' +
@@ -1956,6 +2037,9 @@
       '</form>' +
       seccionCategorias() +
       '<section class="bloque"><h2 class="h-sub">Cuenta y sincronización</h2>' + cuenta + '</section>' +
+      '<section class="bloque"><h2 class="h-sub">Exportar a Excel</h2>' +
+      '<p class="ayuda">Descarga un archivo de Excel con todas tus tareas, pagos, cuotas, préstamos y tarjetas, cada uno en su hoja y con filtros en los títulos.</p>' +
+      '<div class="pie-form"><button type="button" class="btn secundario" data-accion="excel">Descargar en Excel</button></div></section>' +
       '<section class="bloque"><h2 class="h-sub">Copia de seguridad</h2><div class="pie-form">' +
       '<button type="button" class="btn secundario" data-accion="exportar">Descargar copia</button>' +
       '<label class="btn secundario" for="importar">Restaurar copia</label><input id="importar" type="file" accept="application/json,.json" class="oculto"></div></section>' +
@@ -2143,6 +2227,13 @@
       case 'filtro': ui.laboralFiltro = valor; render(); break;
       case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;
       case 'filtro-cat': ui.pagosCat = valor || ''; render(); break;
+      case 'buscar-pagos': ui.pagosBuscando = !ui.pagosBuscando; if (!ui.pagosBuscando) { ui.pagosBusqueda = ''; ui.pagosEstado = ''; } render(); if (ui.pagosBuscando) { const b = document.getElementById('buscar-pagos'); if (b) b.focus(); } break;
+      case 'estado-pagos': ui.pagosEstado = ui.pagosEstado === valor ? '' : valor; render(); break;
+      case 'limpiar-pagos': ui.pagosBusqueda = ''; ui.pagosEstado = ''; ui.pagosCat = ''; render(); break;
+      case 'limpiar-laboral': ui.busqueda = ''; ui.temaFiltro = ''; ui.prioFiltro = ''; render(); break;
+      case 'excel-pagos': exportarExcel('pagos'); break;
+      case 'excel-tareas': exportarExcel('tareas'); break;
+      case 'excel': exportarExcel(); break;
       case 'cat-agregar': agregarCategoria(); break;
       case 'cat-borrar': if (confirmarBorrado(el)) borrarCategoria(valor); break;
       case 'cat-subir': moverCategoria(valor, -1); break;
@@ -2181,6 +2272,7 @@
   $vista.addEventListener('input', (e) => {
     const t = e.target;
     if (t.id === 'buscar') { ui.busqueda = t.value; render(); }
+    if (t.id === 'buscar-pagos') { ui.pagosBusqueda = t.value; render(); }
     if (t.dataset && t.dataset.dinero) {
       const n = F.leerMonto(t.value);
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
@@ -2202,6 +2294,8 @@
   $vista.addEventListener('change', (e) => {
     const t = e.target;
     if (t.id === 'tema-filtro') { ui.temaFiltro = t.value; render(); }
+    if (t.id === 'prio-filtro') { ui.prioFiltro = t.value; render(); }
+    if (t.id === 'cat-buscar') { ui.pagosCat = t.value; render(); }
     if (t.dataset && t.dataset.cat) renombrarCategoria(t.dataset.cat, t.value);
     if (t.type === 'radio' && t.closest('.segmentado')) {
       t.closest('.segmentado').querySelectorAll('.seg').forEach((l) => {
@@ -2330,6 +2424,82 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
+  // ---------- Exportar a Excel ----------
+  const siNo = (v) => (v ? 'Sí' : 'No');
+  function estadoPago(p) {
+    if (p.pagado) return p.tipo === 'cobro' ? 'Recibido' : 'Pagado';
+    if (p.fecha && F.diasHasta(p.fecha) < 0) return 'Vencido';
+    return p.tipo === 'cobro' ? 'Por recibir' : 'Por pagar';
+  }
+  function hojaTareas(l) {
+    return {
+      nombre: 'Tareas',
+      columnas: [{ t: 'Tarea', ancho: 36 }, { t: 'Tema o cliente', ancho: 20 }, { t: 'Estado', ancho: 12 }, { t: 'Prioridad', ancho: 11 },
+        { t: 'Inicio', tipo: 'fecha', ancho: 12 }, { t: 'Entrega', tipo: 'fecha', ancho: 12 }, { t: 'Terminada el', tipo: 'fecha', ancho: 13 },
+        { t: 'Subactividades hechas', ancho: 12 }, { t: 'Subactividades', ancho: 40 }, { t: 'Último seguimiento', ancho: 40 }, { t: 'Notas', ancho: 40 }],
+      filas: l.slice().sort(porFecha('entrega')).map((t) => {
+        const a = avanceSub(t), u = ultimoSeguimiento(t);
+        return [t.titulo, t.tema, ESTADO[t.estado] || t.estado, ({ alta: 'Alta', media: 'Media', baja: 'Baja' })[t.prioridad] || '', t.inicio, t.entrega,
+          t.estado === 'hecha' ? t.hechaEl || '' : '', a.total ? a.hechas + ' de ' + a.total : '',
+          listaDe(t.subtareas).map((x) => (x.hecha ? '✓ ' : '• ') + x.texto).join('\n'),
+          u ? F.aTextoUsuario(u.fecha) + ': ' + u.texto : '', t.notas];
+      }),
+    };
+  }
+  function hojaPagos(l, nombre) {
+    return {
+      nombre: nombre || 'Pagos',
+      columnas: [{ t: 'Concepto', ancho: 34 }, { t: 'Categoría', ancho: 16 }, { t: 'Valor', tipo: 'dinero', ancho: 14 }, { t: 'Fecha límite', tipo: 'fecha', ancho: 13 },
+        { t: 'Estado', ancho: 11 }, { t: 'Pagado el', tipo: 'fecha', ancho: 12 }, { t: 'Cuota', ancho: 9 }, { t: 'Tarjeta, entidad o persona', ancho: 24 },
+        { t: 'Tipo', ancho: 20 }, { t: 'Mensual', ancho: 9 }, { t: 'Valor variable', ancho: 9 }, { t: 'Notas', ancho: 30 }],
+      filas: l.slice().sort(porFecha('fecha')).map((p) => [
+        p.plan ? p.planNombre : p.concepto, p.tipo === 'cobro' ? '' : catDe(p), Math.round(Number(p.monto) || 0), p.fecha, estadoPago(p), p.pagado ? p.pagadoEl || '' : '',
+        p.plan ? p.cuota + ' de ' + p.cuotas : '', p.contraparte || '',
+        p.tipo === 'cobro' ? 'Préstamo que hiciste' : p.planTipo === 'deuda' ? 'Préstamo que debes' : p.plan ? 'Compra a cuotas' : 'Pago',
+        siNo(p.recurrente), siNo(p.variable), p.notas]),
+    };
+  }
+  function hojaPlanes() {
+    const l = planes('compra').concat(planes('deuda'), planes('prestamo'));
+    const tipoTxt = { compra: 'Compra a cuotas', deuda: 'Préstamo que debes', prestamo: 'Préstamo que hiciste' };
+    return {
+      nombre: 'Cuotas y préstamos',
+      columnas: [{ t: 'Nombre', ancho: 34 }, { t: 'Tipo', ancho: 20 }, { t: 'Tarjeta, entidad o persona', ancho: 24 }, { t: 'Cuotas pagadas', tipo: 'numero', ancho: 10 },
+        { t: 'Cuotas en total', tipo: 'numero', ancho: 10 }, { t: 'Valor total', tipo: 'dinero', ancho: 14 }, { t: 'Falta por pagar', tipo: 'dinero', ancho: 14 },
+        { t: 'Próxima cuota', tipo: 'fecha', ancho: 13 }, { t: 'Valor próxima', tipo: 'dinero', ancho: 14 }],
+      filas: l.map((x) => [nombreSinFecha(x) || x.nombre, tipoTxt[x.tipo] || '', x.contraparte || '', x.pagadas, x.cuotas, Math.round(x.total || 0),
+        Math.round(x.falta || 0), x.proxima ? x.proxima.fecha : '', x.proxima ? Math.round(Number(x.proxima.monto) || 0) : '']),
+    };
+  }
+  function hojaTarjetas() {
+    return {
+      nombre: 'Tarjetas y cupos',
+      columnas: [{ t: 'Nombre', ancho: 24 }, { t: 'Cupo', tipo: 'dinero', ancho: 14 }, { t: 'Día de corte', tipo: 'numero', ancho: 11 },
+        { t: 'Día de pago', tipo: 'numero', ancho: 11 }, { t: 'Tasa E.A. (%)', ancho: 12 }],
+      filas: tjConfig().map((t) => [t.nombre, Number(t.cupo) || '', t.diaCorte || '', t.diaPago || '', t.tasaEA ? String(t.tasaEA).replace('.', ',') : '']),
+    };
+  }
+  function exportarExcel(que) {
+    if (!window.Excel) { toast('No se pudo cargar el exportador. Recarga la app.'); return; }
+    let hojas, nombre;
+    if (que === 'pagos') {
+      const l = resultadosPagos();
+      hojas = [hojaPagos(l, 'Pagos filtrados')];
+      nombre = 'pagos-filtrados';
+    } else if (que === 'tareas') {
+      hojas = [hojaTareas(filtrarBusqueda(tareas()))];
+      nombre = hayFiltroLaboral() ? 'tareas-filtradas' : 'tareas';
+    } else {
+      hojas = [hojaTareas(tareas()), hojaPagos(pagos()), hojaPagos(cobros(), 'Te deben'), hojaPlanes()];
+      if (tjConfig().length) hojas.push(hojaTarjetas());
+      nombre = 'mis-tareas';
+    }
+    try {
+      window.Excel.descargar(nombre + '-' + F.hoyIso() + '.xlsx', hojas);
+      toast('Archivo de Excel descargado');
+    } catch (e) { toast('No se pudo crear el archivo: ' + e.message); }
+  }
+
   function importar(archivo) {
     const lector = new FileReader();
     lector.onload = () => {

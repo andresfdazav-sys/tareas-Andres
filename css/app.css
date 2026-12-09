@@ -610,3 +610,16 @@ img, svg, video { max-width: 100%; }
 }
 /* Totales arriba de Pagos y de Cuotas: el monto nunca se parte; en celulares angostos baja un poco de tamaño. */
 .totales strong { white-space: nowrap; font-size: clamp(16px, 5.4vw, 20px); }
+
+/* Búsqueda y filtros (Laboral y Pagos) */
+.cab-fila .buscar-pagos { margin-left: auto; }
+.btn-icono.con-filtro { border-color: var(--primario); color: var(--primario); background: var(--primario-claro); }
+.selects-busqueda { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.selects-busqueda .campo.select, #cat-buscar { width: 100%; min-width: 0; }
+.pie-busqueda { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.pie-busqueda .meta { font-size: 13px; color: var(--suave); }
+.pie-busqueda .enlace { border: 0; background: none; padding: 0; color: var(--primario); font-size: 14px; font-weight: 500; cursor: pointer; min-height: 36px; }
+.btn.chico { height: 36px; padding: 0 14px; font-size: 13px; border-radius: 10px; }
+.pie-busqueda .btn.chico { margin-left: auto; }
+.cab-escritorio + .pie-busqueda { margin-bottom: 12px; }
+@media (max-width: 359px) { .selects-busqueda { grid-template-columns: 1fr; } }
