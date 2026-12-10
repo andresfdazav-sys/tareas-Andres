@@ -746,3 +746,21 @@ a.vinculo { text-decoration: none; margin-top: 0; }
 [data-tema="oscuro"] .dialogo::backdrop { background: rgba(0, 0, 0, .6); }
 /* Gráficas en modo oscuro */
 [data-tema="oscuro"] .graficas { --gr-pagado: #7FA6FF; --gr-falta: #34508F; --gr-relleno: rgba(127, 166, 255, 0.14); }
+
+/* Aviso de "Sin conexión" / "Enviando cambios" (franja arriba, también en el celular) */
+.aviso-red {
+  position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 30;
+  display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px); width: max-content;
+  padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; line-height: 1.3;
+  background: var(--pronto-fondo); color: var(--pronto-texto); border: 1px solid var(--pronto); box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
+}
+.aviso-red::before { content: ""; flex-shrink: 0; width: 8px; height: 8px; border-radius: 4px; background: var(--pronto); }
+.aviso-red.enviando { background: var(--primario-claro); color: var(--primario); border-color: var(--primario); }
+.aviso-red.enviando::before { background: var(--primario); animation: aviso-red-pulso 1s ease-in-out infinite alternate; }
+.aviso-red[hidden] { display: none; }
+@keyframes aviso-red-pulso { from { opacity: .3; } to { opacity: 1; } }
+body.con-aviso-red .pagina { padding-top: calc(52px + env(safe-area-inset-top)); }
+@media (min-width: 900px) {
+  .aviso-red { left: calc(248px + (100vw - 248px) / 2); top: 12px; }
+  body.con-aviso-red .pagina { padding-top: 56px; }
+}

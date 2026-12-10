@@ -48,6 +48,7 @@
     usuario: null,
     cargado: !configurado, // ya llegaron los datos de la cuenta
     pendientes: false, // hay cambios guardados en el dispositivo que aún no llegan a la nube
+    porEnviar: 0, // cuántas tareas/pagos cambiados sin señal esperan para subir a la nube
     sinConexion: typeof navigator !== 'undefined' && navigator.onLine === false,
     ultimoSync: null,
     error: null,
@@ -135,10 +136,12 @@
       avisar();
       return;
     }
-    await escribirLote(tareas.map((x) => ['tarea', x]).concat(pagos.map((x) => ['pago', x])));
+    // Sin señal, Firestore guarda el lote en el dispositivo pero no confirma hasta volver a la red:
+    // no esperamos, así la app no se queda pegada.
+    await escribirLote(tareas.map((x) => ['tarea', x]).concat(pagos.map((x) => ['pago', x])), !estado.sinConexion);
   }
 
-  async function escribirLote(pares) {
+  async function escribirLote(pares, esperar = true) {
     const { doc, writeBatch } = nube.fs;
     // Firestore admite hasta 500 escrituras por lote.
     for (let i = 0; i < pares.length; i += 400) {
@@ -146,7 +149,8 @@
       pares.slice(i, i + 400).forEach(([tipo, item]) => {
         lote.set(doc(nube.db, 'usuarios', nube.uid, COLECCION[tipo], String(item.id)), limpio(item));
       });
-      await lote.commit();
+      const p = lote.commit();
+      if (esperar) await p; else p.catch(errorEscritura);
     }
   }
 
@@ -195,7 +199,7 @@
       ]);
     } catch (e) {
       estado.sesion = 'fuera';
-      estado.error = 'No se pudo cargar Firebase. Revisa tu conexión a internet y vuelve a abrir la app.';
+      estado.error = 'No se pudo cargar Firebase. Revisa tu conexión a internet: la app vuelve a intentarlo sola cuando regrese la señal.';
       avisar();
       return;
     }
@@ -264,13 +268,10 @@
       if (nube.uid !== uid) return;
       const items = snap.docs.map((d) => Object.assign({}, d.data(), { id: d.id }));
       if (tipo === 'tarea') estado.datos.tareas = items; else estado.datos.pagos = items;
-      nube.instantaneas[tipo] = { pendientes: snap.metadata.hasPendingWrites, cache: snap.metadata.fromCache };
-      const ins = Object.values(nube.instantaneas);
-      estado.cargado = ins.length === 2;
-      estado.pendientes = ins.some((x) => x.pendientes);
-      estado.sinConexion = navigator.onLine === false || ins.some((x) => x.cache);
-      if (estado.cargado && !estado.pendientes && !estado.sinConexion) estado.ultimoSync = new Date().toISOString();
-      avisar();
+      // Cuántos documentos cambiaste sin señal y siguen esperando (lo borrado ya no aparece: cuenta como 1).
+      const nPend = snap.docs.filter((d) => d.metadata.hasPendingWrites).length || (snap.metadata.hasPendingWrites ? 1 : 0);
+      nube.instantaneas[tipo] = { pendientes: snap.metadata.hasPendingWrites, cache: snap.metadata.fromCache, n: nPend };
+      recalcularRed();
       if (estado.cargado && !estado.sinConexion) revisarMigracionPendiente();
     }, (e) => {
       estado.error = e && e.code === 'permission-denied'
@@ -279,6 +280,23 @@
       avisar();
     });
     nube.cancelar.push(cancelar);
+  }
+
+  // Estado de la conexión: sin señal según el teléfono, o Firestore aún sin respuesta del servidor.
+  let hechosSinRed = 0; // cambios que esperaron a la señal (para avisar cuando lleguen a la nube)
+  function recalcularRed() {
+    const ins = Object.values(nube.instantaneas);
+    estado.cargado = ins.length === 2;
+    estado.pendientes = ins.some((x) => x.pendientes);
+    estado.porEnviar = ins.reduce((t, x) => t + (x.n || 0), 0);
+    estado.sinConexion = navigator.onLine === false || ins.some((x) => x.cache);
+    if (estado.sinConexion) hechosSinRed = Math.max(hechosSinRed, estado.porEnviar);
+    if (estado.cargado && !estado.pendientes && !estado.sinConexion) {
+      estado.ultimoSync = new Date().toISOString();
+      if (hechosSinRed) mensaje(hechosSinRed === 1 ? 'Listo: el cambio que hiciste sin señal ya está en la nube' : 'Listo: los ' + hechosSinRed + ' cambios que hiciste sin señal ya están en la nube');
+      hechosSinRed = 0;
+    }
+    avisar();
   }
 
   function textoErrorEntrada(e) {
@@ -523,7 +541,12 @@
 
   // ---------------------------------------------------------------------------
 
-  window.addEventListener('online', () => { estado.sinConexion = false; estado.error = null; avisar(); });
+  // El teléfono avisa al instante si pierde o recupera la señal; Firestore confirma después.
+  window.addEventListener('online', () => {
+    if (/conexión|network|offline/i.test(estado.error || '')) estado.error = null;
+    if (nube.uid) recalcularRed(); else { estado.sinConexion = false; avisar(); }
+    if (configurado && !nube.app) iniciarNube(); // Firebase no cargó sin señal: se intenta otra vez
+  });
   window.addEventListener('offline', () => { estado.sinConexion = true; avisar(); });
 
   window.Store = {

@@ -1,19 +1,29 @@
 // Service worker: guarda la app para abrirla sin conexión.
 // Cambia VERSION cada vez que publiques cambios para que los teléfonos se actualicen.
-const VERSION = 'mis-tareas-v31';
+const VERSION = 'mis-tareas-v32';
 const ARCHIVOS = [
   './', './index.html', './css/app.css', './js/firebase-config.js', './js/fechas.js', './js/quincenas.js', './js/store.js', './js/deudas.js', './js/excel.js', './js/app.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 // Librerías de Firebase (versión fija): se guardan la primera vez para abrir la app sin señal.
 const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/';
+// Se descargan al instalar (no solo al usarlas) para que la app abra sin señal desde la
+// primera vez. Debe ser la misma versión que SDK en js/store.js.
+const SDK_ARCHIVOS = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js', 'firebase-messaging.js']
+  .map((f) => FIREBASE_SDK + '13.2.0/' + f);
+// Letra Inter de Google Fonts: se guarda para que la app se vea igual sin conexión.
+const FUENTES = ['https://fonts.googleapis.com/', 'https://fonts.gstatic.com/'];
+const CACHE_FUENTES = 'mis-tareas-fuentes'; // no cambia con VERSION
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS).then(() =>
+    // Firebase: si falla (p. ej. sin señal) no impide instalar; se guarda al usarlo.
+    Promise.all(SDK_ARCHIVOS.map((u) => caches.match(u).then((r) => r || c.add(u)).catch(() => {}))))
+  ).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION && k !== CACHE_FUENTES).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -28,7 +38,18 @@ self.addEventListener('fetch', (e) => {
     })));
     return;
   }
-  // El resto de Google (inicio de sesión, Firestore, fuentes) va directo a la red.
+  if (FUENTES.some((f) => url.href.startsWith(f))) {
+    // Fuentes: la copia guardada al instante y, si hay red, se actualiza por detrás.
+    e.respondWith(caches.open(CACHE_FUENTES).then((c) => c.match(e.request).then((guardada) => {
+      const red = fetch(e.request).then((res) => {
+        if (res.ok || res.type === 'opaque') c.put(e.request, res.clone());
+        return res;
+      }).catch(() => guardada || Response.error());
+      return guardada || red;
+    })));
+    return;
+  }
+  // El resto de Google (inicio de sesión, Firestore) va directo a la red.
   if (url.origin !== self.location.origin) return;
   // Red primero (para recibir actualizaciones) y, si no hay conexión, la copia guardada.
   // 'no-cache' obliga a preguntarle a GitHub si hay versión nueva (si no, el navegador
