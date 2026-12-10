@@ -31,4 +31,4 @@ window.FIREBASE_CONFIG = firebaseConfig;
 //  push web" ▸ Generar par de claves. Copia la clave (empieza con "B…") y pégala
 //  en lugar de PEGA_AQUI. Tampoco es una contraseña: es pública.
 // ============================================================================
-window.FCM_VAPID_KEY = 'PEGA_AQUI';
+window.FCM_VAPID_KEY = 'BMZvVWJ77ZW6JboJ7WcQFb3V0tb_5MTng-0ocJNeonVVZ_bYy7LPHyGkU1-_hf8vcK65dfrh2UH_n-af7PDsfgA';
