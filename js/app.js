@@ -625,7 +625,6 @@
         [['', 'Todas']].concat(catsMes.map((c) => [c, c])).map(([k, txt]) => '<button type="button" class="filtro' + (cat === k ? ' activo' : '') + '" data-accion="filtro-cat" data-valor="' + h(k) + '" aria-pressed="' + (cat === k) + '">' + h(txt) + '</button>').join('') +
         '</div>' : '') +
       '<a class="enlace-cuotas" href="#/cuotas"><span class="crece"><strong>Cuotas y préstamos</strong><span class="meta">' + h(resumenCuotasCorto()) + '</span></span>' + icono('der', 18) + '</a>' +
-      '<a class="enlace-cuotas" href="#/graficas"><span class="crece"><strong>Gráficas</strong><span class="meta">Gastos por mes y categoría, y cómo bajan tus deudas</span></span>' + icono('der', 18) + '</a>' +
       (escritorio.matches ? '<a class="btn" href="#/pago/nuevo">+ Nuevo pago</a>' : '') + '</header>' +
       (!cat && catsMes.length > 1 ? resumenCategorias(rTodo.delMes, catsMes) : '') +
       '<div class="lista">' +
@@ -2327,6 +2326,7 @@
       const pagado = sumaMontos(delMes.filter((p) => p.pagado));
       return { k, pagado, falta: sumaMontos(delMes) - pagado };
     });
+    if (!datos.some((x) => x.pagado + x.falta > 0)) return vacio('No hay pagos en estos meses.');
     const max = topeEje(Math.max(...datos.map((x) => x.pagado + x.falta)));
     const pct = (v) => (v / max * 100).toFixed(2) + '%';
     const x = datos.find((d) => d.k === sel) || datos[datos.length - 1];
@@ -2400,7 +2400,7 @@
     const totalPeriodo = sumaMontos(pagos().filter((p) => meses.includes(String(p.fecha).slice(0, 7))));
     const boton = (acc, v, txt, on) => '<button type="button" class="filtro' + (on ? ' activo' : '') + '" data-accion="' + acc + '" data-valor="' + v + '" aria-pressed="' + on + '">' + h(txt) + '</button>';
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + ' graficas">' +
-      '<header class="cab-form"><a href="#/pagos" class="enlace">Pagos</a><h1>Gráficas</h1><span class="relleno"></span></header>' +
+      '<header class="cab"><div class="cab-fila"><h1>Gráficas</h1></div></header>' +
       '<div class="totales"><div><p>Pagos en ' + meses.length + ' meses</p><strong>' + F.dinero(totalPeriodo) + '</strong></div>' +
         '<div><p>Promedio al mes</p><strong>' + F.dinero(totalPeriodo / meses.length) + '</strong></div></div>' +
       '<div class="filtros" role="group" aria-label="Periodo">' + boton('gr-rango', 6, 'Últimos 6 meses', ui.grRango === 6) + boton('gr-rango', 12, 'Últimos 12 meses', ui.grRango === 12) + '</div>' +
@@ -2421,7 +2421,6 @@
     const [a, b] = partes;
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
     if (a === 'cuotas') return { vista: 'cuotas', seccion: 'pagos' };
-    if (a === 'graficas') return { vista: 'graficas', seccion: 'pagos' };
     if (a === 'salir-deudas') return { vista: 'plan-deudas', seccion: 'pagos' };
     if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'pagos' };
     if (a === 'tarjeta' && partes[2] === 'pegar') return { vista: 'form-lote', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
@@ -2431,7 +2430,7 @@
     if (a === 'plan' && partes[2] === 'editar') return { vista: 'form-plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'plan') return { vista: 'plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'pago') return { vista: 'form-pago', id: b === 'nuevo' ? null : decodeURIComponent(b || ''), seccion: 'pagos' };
-    if (['hoy', 'laboral', 'pagos', 'calendario', 'ajustes'].includes(a)) return { vista: a, seccion: a };
+    if (['hoy', 'laboral', 'pagos', 'graficas', 'calendario', 'ajustes'].includes(a)) return { vista: a, seccion: a };
     return { vista: 'hoy', seccion: 'hoy' };
   }
 
