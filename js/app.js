@@ -3,6 +3,7 @@
   'use strict';
 
   const S = window.Store;
+  const R = window.Recurrentes;
   const st = S.estado;
   const $vista = document.getElementById('vista');
   const escritorio = window.matchMedia('(min-width: 900px)');
@@ -166,21 +167,14 @@
     const actualizado = Object.assign({}, p, { pagado: true, pagadoEl: F.hoyIso() });
     S.upsert('pago', actualizado);
     let siguiente = null;
-    if (p.recurrente) {
-      const serie = p.serie || p.id;
-      const fecha = F.sumarMeses(p.fecha, 1, p.dia || F.aFecha(p.fecha).getDate());
-      const yaExiste = pagos().some((x) => (x.serie || x.id) === serie && x.fecha.slice(0, 7) === fecha.slice(0, 7));
-      if (!yaExiste) {
-        siguiente = {
-          id: serie + '-' + fecha.slice(0, 7), serie, concepto: p.concepto, monto: montoSiguiente(p), fecha,
-          dia: p.dia || F.aFecha(p.fecha).getDate(), recurrente: true, pagado: false, pagadoEl: '',
-          avisos: p.avisos || '3,1,0', categoria: catDe(p), variable: !!p.variable,
-        };
-        if (p.montoBase) siguiente.montoBase = p.montoBase;
-        if (p.fechaCargo) {
-          siguiente.diaCargo = p.diaCargo || F.aFecha(p.fechaCargo).getDate();
-          siguiente.fechaCargo = F.sumarMeses(p.fechaCargo, 1, siguiente.diaCargo);
-        }
+    if (p.recurrente && R.esMensual(p)) {
+      // Crea el mes siguiente (si aún no existe, no lo borraste y no pasa de "hasta").
+      const grupo = deLaSerie(p);
+      const fecha = R.sumarMeses(p.fecha, 1, p.dia || F.aFecha(p.fecha).getDate());
+      const mes = fecha.slice(0, 7);
+      const omitidos = R.omitidos(grupo);
+      if (!grupo.some((x) => String(x.fecha).slice(0, 7) === mes) && !omitidos.includes(mes) && !(p.hasta && mes > p.hasta.slice(0, 7))) {
+        siguiente = Object.assign(R.siguiente(p, fecha, omitidos), { categoria: catDe(p) });
         S.upsert('pago', siguiente);
       }
     }
@@ -198,11 +192,35 @@
     });
   }
 
-  // Valor del pago del mes siguiente: en los variables, lo último que se pagó (como estimado);
-  // en los fijos, el valor fijo (montoBase), aunque este mes se haya pagado distinto.
-  function montoSiguiente(p) {
-    if (p.variable) return p.monto;
-    return Number(p.montoBase) || p.monto;
+  // Borra un pago. Si es de un pago mensual, ese mes queda anotado para que no se vuelva a crear solo.
+  function borrarPago(id) {
+    const p = todos().find((x) => x.id === id);
+    if (!p) return;
+    const resto = R.esMensual(p) ? deLaSerie(p).filter((x) => x.id !== id) : [];
+    const plantilla = resto.reduce((a, b) => (!a || String(b.fecha) > String(a.fecha) ? b : a), null);
+    const anotar = plantilla && (p.recurrente || plantilla.recurrente);
+    // Primero se anota el mes borrado; si no, al borrar se volvería a crear solo.
+    if (anotar) S.upsert('pago', Object.assign({}, plantilla, { omitidos: Array.from(new Set(R.omitidos(deLaSerie(p)).concat([String(p.fecha).slice(0, 7)]))).sort() }));
+    S.eliminar('pago', id);
+    if (anotar) {
+      toast('Pago de ' + F.MESES[F.aFecha(p.fecha).getMonth()] + ' eliminado. Los demás meses siguen igual.');
+    } else toast('Pago eliminado');
+  }
+
+  const deLaSerie = (p) => { const serie = p.serie || p.id; return pagos().filter((x) => (x.serie || x.id) === serie); };
+
+  // Pagos recurrentes automáticos: crea los meses que faltan (hasta un mes adelante).
+  // Solo con los datos ya sincronizados, para no crear un mes que otro dispositivo ya creó o borró.
+  function crearRecurrentes() {
+    if (S.conectado() && (!st.cargado || st.sinConexion || st.pendientes || st.error)) return false;
+    const nuevos = R.faltantes(todos(), F.hoyIso()).filter((n) => !todos().some((x) => x.id === n.id));
+    if (!nuevos.length) return false;
+    S.upsertVarios('pago', nuevos);
+    const nombres = Array.from(new Set(nuevos.map((n) => n.concepto)));
+    toast(nuevos.length === 1
+      ? 'Se creó ' + nuevos[0].concepto + ' de ' + F.MESES[F.aFecha(nuevos[0].fecha).getMonth()]
+      : 'Se crearon ' + nuevos.length + ' pagos mensuales: ' + nombres.slice(0, 3).join(', ') + (nombres.length > 3 ? '…' : ''));
+    return true;
   }
 
   // Ventana para escribir el valor real de un pago variable antes de marcarlo pagado.
@@ -2067,7 +2085,10 @@
         '<div class="campo-grupo"><label class="lbl" for="p-fecha">Fecha límite</label><input id="p-fecha" name="fecha" type="date" class="campo destacado" required value="' + h(p.fecha) + '" aria-describedby="p-fecha-ayuda"><p class="ayuda-campo" id="p-fecha-ayuda">Los avisos se calculan con esta fecha</p></div>' +
         '<div class="campo-grupo"><label class="lbl" for="p-cargo">Fecha de cargo <span class="suave">(opcional)</span></label><input id="p-cargo" name="fechaCargo" type="date" class="campo" value="' + h(p.fechaCargo || '') + '" aria-describedby="p-cargo-ayuda"><p class="ayuda-campo" id="p-cargo-ayuda">Cuando llega la factura o se carga el valor</p></div>' +
       '</div>' +
-      interruptor('p-rec', 'recurrente', !!p.recurrente, 'Se repite cada mes', 'El día ' + dia + ' de cada mes') +
+      interruptor('p-rec', 'recurrente', !!p.recurrente, 'Se repite cada mes', 'El día ' + dia + ' de cada mes. El pago de cada mes se crea solo, un mes antes.') +
+      '<div class="campo-grupo" id="p-hasta-grupo"' + (p.recurrente ? '' : ' hidden') + '><label class="lbl" for="p-hasta">Se repite hasta <span class="suave">(opcional)</span></label>' +
+        '<input id="p-hasta" name="hasta" type="month" class="campo" value="' + h(p.hasta || '') + '" placeholder="AAAA-MM" aria-describedby="p-hasta-ayuda">' +
+        '<p class="ayuda-campo" id="p-hasta-ayuda">Para suscripciones o contratos que terminan. Vacío = sin fin.</p></div>' +
       interruptor('p-var', 'variable', !!p.variable, 'Valor variable', 'El monto es un estimado; al marcar Pagado te pido el valor real') +
       (existente && existente.recurrente && !existente.pagado
         ? '<fieldset class="campo-grupo cats-elegir" id="p-aplicar" hidden><legend class="lbl">¿Desde cuándo aplica el nuevo valor?</legend><div class="chips">' +
@@ -2084,6 +2105,30 @@
       '<button type="submit" class="btn grande">Guardar pago</button></div>' +
       '<input type="hidden" name="id" value="' + h(existente ? existente.id : '') + '">' +
       '</form></div>';
+  }
+
+  // Al editar un pago mensual, los meses siguientes que ya están creados y sin pagar copian los cambios
+  // (concepto, categoría, día, avisos, valor variable, hasta). Si deja de repetirse o pasa de "hasta",
+  // esos meses se borran.
+  function actualizarMesesSiguientes(p) {
+    const mes = p.fecha.slice(0, 7);
+    const siguientes = deLaSerie(p).filter((x) => x.id !== p.id && !x.pagado && String(x.fecha).slice(0, 7) > mes);
+    const sobran = siguientes.filter((x) => !p.recurrente || (p.hasta && String(x.fecha).slice(0, 7) > p.hasta));
+    sobran.forEach((x) => S.eliminar('pago', x.id));
+    const cambios = [];
+    siguientes.filter((x) => !sobran.includes(x)).forEach((x) => {
+      const n = Object.assign({}, x, {
+        concepto: p.concepto, categoria: p.categoria, avisos: p.avisos, variable: p.variable, hasta: p.hasta, recurrente: p.recurrente,
+        dia: p.dia, fecha: R.sumarMeses(x.fecha.slice(0, 7) + '-01', 0, p.dia),
+      });
+      if (p.fechaCargo) {
+        const meses = (F.aFecha(n.fecha).getFullYear() - F.aFecha(p.fecha).getFullYear()) * 12 + F.aFecha(n.fecha).getMonth() - F.aFecha(p.fecha).getMonth();
+        n.diaCargo = p.diaCargo; n.fechaCargo = R.sumarMeses(p.fechaCargo, meses, p.diaCargo);
+      } else { n.fechaCargo = ''; n.diaCargo = 0; }
+      if (JSON.stringify(n) !== JSON.stringify(x)) cambios.push(n);
+    });
+    if (cambios.length) S.upsertVarios('pago', cambios);
+    if (sobran.length) setTimeout(() => toast(sobran.length === 1 ? 'Se borró 1 mes siguiente que ya estaba creado' : 'Se borraron ' + sobran.length + ' meses siguientes que ya estaban creados'), 50);
   }
 
   // Al cambiar el valor de un pago mensual fijo, pregunta si es solo este mes o de aquí en adelante.
@@ -2581,7 +2626,7 @@
       case 'dia': { ui.calDia = valor; const d = F.aFecha(valor); if (d.getMonth() !== ui.calMes.m) ui.calMes = { a: d.getFullYear(), m: d.getMonth() }; render(); break; }
       case 'usar-tema': { const i = document.getElementById('t-tema'); i.value = valor; el.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.toggle('activo', c === el)); break; }
       case 'borrar-tarea': if (confirmarBorrado(el)) { S.eliminar('tarea', id); location.hash = '#/laboral'; toast('Tarea eliminada'); } break;
-      case 'borrar-pago': if (confirmarBorrado(el)) { S.eliminar('pago', id); location.hash = '#/pagos'; toast('Pago eliminado'); } break;
+      case 'borrar-pago': if (confirmarBorrado(el)) { borrarPago(id); location.hash = '#/pagos'; } break;
       case 'sub-agregar': agregarSubtarea(); break;
       case 'sub-borrar': borrador.subtareas = borrador.subtareas.filter((x) => x.id !== valor); guardarListas(); break;
       case 'sg-agregar': agregarSeguimiento(); break;
@@ -2645,6 +2690,7 @@
     }
     if (t.id === 't-entrega') document.getElementById('t-entrega-ayuda').textContent = textoEnDias(t.value);
     if (t.id === 'p-var') mostrarPreguntaValor();
+    if (t.id === 'p-rec') document.getElementById('p-hasta-grupo').hidden = !t.checked;
     if (t.id === 'pl-n' || t.id === 'pl-frec') rehacerFilasCuotas();
     if (t.dataset && t.dataset.int) mostrarCalculoIntereses();
     if (t.id === 'pl-fecha') rehacerFilasCuotas('primera');
@@ -2707,11 +2753,15 @@
       if (!fecha) { err.textContent = 'Elige la fecha límite.'; f.fecha.focus(); return; }
       const fechaCargo = fd.get('fechaCargo') || '';
       if (fechaCargo && fechaCargo > fecha) { err.textContent = 'La fecha de cargo debe ser antes de la fecha límite.'; f.fechaCargo.focus(); return; }
+      const recurrente = !!fd.get('recurrente');
+      const hasta = recurrente ? String(fd.get('hasta') || '').trim() : '';
+      if (hasta && !/^\d{4}-\d{2}$/.test(hasta)) { err.textContent = 'Escribe el mes final como AAAA-MM (ej.: 2027-06).'; f.hasta.focus(); return; }
+      if (hasta && hasta < fecha.slice(0, 7)) { err.textContent = 'El mes final no puede ser antes de este pago.'; f.hasta.focus(); return; }
       const id = fd.get('id');
       const previo = id ? pagos().find((p) => p.id === id) : null;
       const pagado = previo ? !!fd.get('pagado') : false;
       const p = Object.assign({}, previo || {}, {
-        id: id || S.nuevoId(), concepto, monto, fecha, recurrente: !!fd.get('recurrente'),
+        id: id || S.nuevoId(), concepto, monto, fecha, recurrente, hasta,
         dia: F.aFecha(fecha).getDate(), avisos: fd.getAll('aviso').join(','), pagado,
         categoria: String(fd.get('categoria') || 'Otros'),
         pagadoEl: pagado ? ((previo && previo.pagadoEl) || F.hoyIso()) : '',
@@ -2736,6 +2786,8 @@
         S.upsert('pago', p);
         toast(previo ? 'Pago actualizado' : 'Pago creado');
       }
+      // Después de guardar este mes (que es la plantilla), para que no se vuelvan a crear los que se borran.
+      if (previo && R.esMensual(p) && (previo.recurrente || p.recurrente)) actualizarMesesSiguientes(p);
       location.hash = '#/pagos';
     } else if (formId === 'form-plan') {
       guardarPlan(f, fd, err);
@@ -2879,11 +2931,13 @@
   // ---------- arranque ----------
   window.addEventListener('hashchange', () => { ui.verAvisos = false; render(); });
   escritorio.addEventListener('change', render);
-  S.alCambiar(render);
+  // Si se crean pagos mensuales, el guardado ya vuelve a dibujar la pantalla.
+  const alCambiarDatos = () => { if (!crearRecurrentes()) render(); };
+  S.alCambiar(alCambiarDatos);
   S.alMensaje((m) => toast(m));
   // Al volver a la app, redibuja (p. ej. cambia "hoy" si pasó la medianoche).
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
-  render();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) alCambiarDatos(); });
+  alCambiarDatos();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => { /* sin modo sin conexión */ });
