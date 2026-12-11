@@ -106,7 +106,7 @@ const pq = [
   { id: 'y', concepto: 'Tarjeta', monto: 300000, fecha: '2026-12-30', pagado: false, avisos: '' },
 ];
 const avQ = calcularAvisos(pq, [], '2026-12-15', [15, 30]);
-assert.deepStrictEqual(avQ.quincena.pagos.map((p) => p.id), ['v', 'x']);
+assert.deepStrictEqual(Array.from(avQ.quincena.pagos, (p) => p.id), ['v', 'x']);
 assert.strictEqual(avQ.quincena.total, 1850000);
 const msjQ = armarCorreo(avQ, '2026-12-15', '');
 assert.match(msjQ.asunto, /Hoy llega tu quincena: 2 pagos por \$ 1\.850\.000 antes del 30 de diciembre/);

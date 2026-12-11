@@ -4,6 +4,7 @@
 
   const S = window.Store;
   const R = window.Recurrentes;
+  const E = window.Entidades;
   const st = S.estado;
   const $vista = document.getElementById('vista');
   const escritorio = window.matchMedia('(min-width: 900px)');
@@ -18,6 +19,7 @@
     pagosBusqueda: '',
     pagosEstado: '', // '' = sin filtro; 'pendiente' | 'pagado' | 'cobro'
     verAvisos: false,
+    entAbiertas: {}, // grupos por entidad abiertos (clave → true)
     pagosMes: null,
     pagosCat: '', // '' = todas las categorías
     calMes: null,
@@ -85,13 +87,14 @@
     const llegaHoy = Q.esQuincena(hoy, diasQ());
     const fechaQ = llegaHoy ? hoy : Q.quincenaSiguiente(hoy, diasQ());
     const l = pagosDeQuincena(fechaQ, llegaHoy);
+    const lq = lineasPagos(l); // lo de una misma entidad va en una sola línea
     const hasta = Q.quincenaSiguiente(fechaQ, diasQ());
     return '<section class="quincena' + (llegaHoy ? ' hoy' : '') + '">' +
       '<p class="q-titulo">' + (llegaHoy ? 'Hoy llega tu quincena' : 'Próxima quincena: ' + h(F.larga(fechaQ).toLowerCase())) + '</p>' +
       (l.length
-        ? '<p class="q-total">' + F.dinero(sumaMontos(l)) + '</p><p class="q-sub">' + l.length + (l.length === 1 ? ' pago vence' : ' pagos vencen') + ' antes de la siguiente (' + h(F.corta(hasta)) + ')' + (llegaHoy ? ', con los atrasados' : '') + '</p>' +
-          '<ul>' + l.slice(0, 5).map((p) => '<li><span class="crece">' + h(p.concepto) + ' · ' + h(F.corta(p.fecha)) + '</span><strong>' + F.dinero(p.monto) + '</strong></li>').join('') +
-          (l.length > 5 ? '<li class="meta">y ' + (l.length - 5) + ' más</li>' : '') + '</ul>'
+        ? '<p class="q-total">' + F.dinero(sumaMontos(l)) + '</p><p class="q-sub">' + lq.length + (lq.length === 1 ? ' pago vence' : ' pagos vencen') + ' antes de la siguiente (' + h(F.corta(hasta)) + ')' + (llegaHoy ? ', con los atrasados' : '') + '</p>' +
+          '<ul>' + lq.slice(0, 5).map((x) => '<li><span class="crece">' + h(x.texto) + ' · ' + h(F.corta(x.fecha)) + '</span><strong>' + F.dinero(x.monto) + '</strong></li>').join('') +
+          (lq.length > 5 ? '<li class="meta">y ' + (lq.length - 5) + ' más</li>' : '') + '</ul>'
         : '<p class="q-sub">No tienes pagos que venzan antes del ' + h(F.corta(hasta)) + '.</p>') +
       '</section>';
   }
@@ -158,9 +161,10 @@
   }
 
   // ---------- acciones de datos ----------
-  function marcarPagado(id, montoReal) {
+  // Marca un pago como pagado sin avisar. Devuelve lo necesario para deshacer.
+  function aplicarPagado(id, montoReal) {
     const p0 = todos().find((x) => x.id === id);
-    if (!p0) return;
+    if (!p0) return null;
     const antes = Object.assign({}, p0);
     // En los pagos de valor variable se guarda lo que realmente se pagó.
     const p = montoReal ? Object.assign({}, p0, { monto: montoReal }) : p0;
@@ -182,13 +186,32 @@
       siguiente = siguienteRodante(actualizado);
       if (siguiente && !todos().some((x) => x.id === siguiente.id)) S.upsert('pago', siguiente); else siguiente = null;
     }
+    return { p, antes, siguiente };
+  }
+  const deshacerPagado = (r) => { S.upsert('pago', r.antes); if (r.siguiente) S.eliminar('pago', r.siguiente.id); };
+
+  function marcarPagado(id, montoReal) {
+    const r = aplicarPagado(id, montoReal);
+    if (!r) return;
+    const { p, antes, siguiente } = r;
     if (p.tipo === 'cobro') {
       toast('Cuota ' + p.cuota + ' de ' + p.cuotas + ' recibida de ' + p.contraparte, { texto: 'Deshacer', fn: () => S.upsert('pago', antes) });
       return;
     }
     toast(siguiente ? p.concepto + ' pagado. Próximo: ' + F.corta(siguiente.fecha) : p.concepto + ' pagado', {
       texto: 'Deshacer',
-      fn: () => { S.upsert('pago', antes); if (siguiente) S.eliminar('pago', siguiente.id); },
+      fn: () => deshacerPagado(r),
+    });
+  }
+
+  // Pagar todo lo de una entidad de una vez (p. ej. Falabella: todas sus cuotas y cargos).
+  function marcarPagadoGrupo(ids, nombre) {
+    const hechos = ids.map((id) => aplicarPagado(id)).filter(Boolean);
+    if (!hechos.length) return;
+    const total = hechos.reduce((s, r) => s + Number(r.p.monto || 0), 0);
+    toast(nombre + ' pagado: ' + F.dinero(total) + ' (' + hechos.length + ' conceptos)', {
+      texto: 'Deshacer',
+      fn: () => hechos.forEach(deshacerPagado),
     });
   }
 
@@ -341,6 +364,60 @@
       '</div></article>';
   }
 
+  // ---------- pagos agrupados por entidad ----------
+  // Las cuotas y cargos de una misma entidad (Falabella, Nequi, Addi, una tarjeta…) se muestran
+  // como un solo pago con sus conceptos adentro. Recibos y plataformas siguen sueltos (js/entidades.js).
+  function nombreEntidad(g) {
+    const tj = tjConfig().find((t) => E.clave(t.nombre) === g.clave);
+    const n = tj ? String(tj.nombre).trim() : g.nombre;
+    return n.charAt(0).toUpperCase() + n.slice(1);
+  }
+  const conceptoDe = (p) => (p.tjAjuste ? 'Otros cargos del extracto' : (p.plan ? p.planNombre : p.concepto));
+  const idsGrupo = (g) => g.l.map((p) => p.id).join(',');
+
+  function cuandoPago(fecha) {
+    const d = F.diasHasta(fecha);
+    const c = F.corta(fecha);
+    return d === 0 ? 'Hoy · ' + c : d === 1 ? 'Mañana · ' + c : d < 0 ? 'Vencido · ' + c : c;
+  }
+
+  function tarjetaGrupo(g, compacta) {
+    const u = F.urgencia(g.fecha, false);
+    const nombre = nombreEntidad(g);
+    const n = g.l.length + ' conceptos';
+    const ultima = g.l.reduce((m, p) => (String(p.fecha) > m ? String(p.fecha).slice(0, 10) : m), g.fecha);
+    const cuando = cuandoPago(g.fecha) + (ultima !== g.fecha ? ' a ' + F.corta(ultima) : '');
+    const abierto = !!ui.entAbiertas[g.clave];
+    const conceptos = abierto ? '<ul class="conceptos">' + g.l.map((p) =>
+      '<li><div class="crece"><button type="button" class="titulo" ' + (p.plan ? 'data-accion="ver-plan" data-id="' + h(p.plan) + '"' : 'data-accion="editar-pago" data-id="' + h(p.id) + '"') + '>' + h(conceptoDe(p)) + '</button>' +
+      '<p class="meta">' + h(F.corta(p.fecha) + (p.plan ? ' · cuota ' + p.cuota + ' de ' + p.cuotas : '')) + '</p></div>' +
+      '<strong class="monto-concepto">' + F.dinero(p.monto) + '</strong>' + botonPagado(p) + '</li>').join('') + '</ul>' : '';
+    return '<article class="tarjeta grupo-ent u-' + u + '">' +
+      '<span class="barra" aria-hidden="true"></span>' +
+      '<div class="cuerpo">' +
+        '<div class="fila">' +
+          '<div class="crece">' +
+            '<button type="button" class="titulo" data-accion="ver-grupo" data-valor="' + h(g.clave) + '" aria-expanded="' + abierto + '">' + h(nombre) +
+              ' <span class="flecha" aria-hidden="true">' + icono(abierto ? 'arriba' : 'abajo', 14, 2.4) + '</span></button>' +
+            (compacta ? '<p class="meta">Pago · ' + h(n) + ' · ' + F.dinero(g.monto) + '</p>'
+              : '<p class="monto">' + F.dinero(g.monto) + '<span class="chip cat">' + h(n) + '</span></p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
+          '</div>' +
+          '<button type="button" class="btn-pagado" data-accion="pagado-grupo" data-valor="' + h(idsGrupo(g)) + '" data-nombre="' + h(nombre) + '">Pagar todo</button>' +
+        '</div>' + conceptos +
+      '</div></article>';
+  }
+
+  // Tarjetas de una lista de pagos, juntando los de una misma entidad.
+  function tarjetasPagos(lista, compacta) {
+    return E.agrupar(lista).map((g) => (g.l.length > 1 ? tarjetaGrupo(g, compacta) : tarjetaPago(g.l[0], compacta))).join('');
+  }
+  // Para listas cortas (avisos, quincena): cada entidad es una línea con su total.
+  function lineasPagos(lista) {
+    return E.agrupar(lista).map((g) => (g.l.length > 1
+      ? { grupo: true, texto: nombreEntidad(g) + ' (' + g.l.length + ' conceptos)', monto: g.monto, fecha: g.fecha, item: g.l[0] }
+      : { grupo: false, texto: g.l[0].tipo === 'cobro' ? 'Te paga ' + g.l[0].contraparte : g.l[0].concepto, monto: Number(g.l[0].monto) || 0, fecha: g.l[0].fecha, item: g.l[0] }));
+  }
+
   function filaPagado(p) {
     return '<article class="tarjeta pagado"><span class="ok-circulo">' + icono('check', 16, 2.6) + '</span>' +
       '<div class="crece"><button type="button" class="titulo apagado" ' + (p.plan ? 'data-accion="ver-plan" data-id="' + h(p.plan) + '"' : 'data-accion="editar-pago" data-id="' + h(p.id) + '"') + '>' + h(p.plan ? p.planNombre + ' · cuota ' + p.cuota + ' de ' + p.cuotas : p.concepto) + '</button>' +
@@ -357,7 +434,9 @@
 
   function avisosPendientes() {
     const lista = [];
-    pagosPendientes().forEach((p) => { const d = F.diasHasta(p.fecha); if (d <= 3) lista.push({ tipo: 'pago', d, item: p }); });
+    // Lo de una misma entidad (p. ej. varias cuotas de Falabella) es un solo aviso.
+    lineasPagos(pagosPendientes().filter((p) => F.diasHasta(p.fecha) <= 3).sort(porFecha('fecha')))
+      .forEach((x) => lista.push({ tipo: 'pago', d: F.diasHasta(x.fecha), item: x.item, linea: x }));
     tareasAbiertas().forEach((t) => { const d = F.diasHasta(t.entrega); if (t.avisar !== false && d <= 3) lista.push({ tipo: 'tarea', d, item: t }); });
     cobrosPendientes().forEach((p) => { const d = F.diasHasta(p.fecha); if (d <= 3) lista.push({ tipo: 'pago', d, item: p }); });
     return lista.sort((a, b) => a.d - b.d);
@@ -378,9 +457,9 @@
     const hoyD = new Date();
     const nombrePila = st.cfg.nombre || (st.usuario && st.usuario.nombre ? st.usuario.nombre.split(' ')[0] : '');
     const nombre = nombrePila ? ', ' + nombrePila : '';
-    const venceHoy = tareasAbiertas().filter((t) => F.diasHasta(t.entrega) <= 0).length + pagosPendientes().filter((p) => F.diasHasta(p.fecha) <= 0).length;
+    const venceHoy = tareasAbiertas().filter((t) => F.diasHasta(t.entrega) <= 0).length + E.agrupar(pagosPendientes().filter((p) => F.diasHasta(p.fecha) <= 0)).length;
     const semana = tareasAbiertas().filter((t) => { const d = F.diasHasta(t.entrega); return d >= 0 && d <= 7; }).length +
-      pagosPendientes().filter((p) => { const d = F.diasHasta(p.fecha); return d >= 0 && d <= 7; }).length;
+      E.agrupar(pagosPendientes().filter((p) => { const d = F.diasHasta(p.fecha); return d >= 0 && d <= 7; })).length;
     const mesPref = hoy.slice(0, 7);
     const hechas = tareas().filter((t) => t.estado === 'hecha' && String(t.hechaEl || t.actualizado || '').slice(0, 7) === mesPref).length;
     const r = resumenMes(hoyD.getFullYear(), hoyD.getMonth());
@@ -392,9 +471,9 @@
     const panelAvisos = ui.verAvisos ? '<section class="panel-avisos" aria-label="Avisos">' +
       '<h2>Avisos de los próximos 3 días</h2>' +
       (qHoy ? '<p><span class="punto u-ok"></span>Hoy llega tu quincena: ' + qHoy.length + (qHoy.length === 1 ? ' pago' : ' pagos') + ' por ' + F.dinero(sumaMontos(qHoy)) + ' antes de la siguiente</p>' : '') +
-      (avisos.length ? avisos.map((a) => '<p><span class="punto u-' + F.urgencia(a.tipo === 'pago' ? a.item.fecha : a.item.entrega) + '"></span>' +
-        h(a.tipo === 'pago' ? (a.item.tipo === 'cobro' ? 'Te paga ' + a.item.contraparte : a.item.concepto) + ' · ' + F.dinero(a.item.monto) : a.item.titulo) + ' — ' +
-        h(F.etiquetaPlazo(a.tipo === 'pago' ? a.item.fecha : a.item.entrega)) + '</p>').join('') : '<p>No tienes avisos pendientes.</p>') +
+      (avisos.length ? avisos.map((a) => '<p><span class="punto u-' + F.urgencia(a.linea ? a.linea.fecha : a.tipo === 'pago' ? a.item.fecha : a.item.entrega) + '"></span>' +
+        h(a.linea ? a.linea.texto + ' · ' + F.dinero(a.linea.monto) : a.tipo === 'pago' ? (a.item.tipo === 'cobro' ? 'Te paga ' + a.item.contraparte : a.item.concepto) + ' · ' + F.dinero(a.item.monto) : a.item.titulo) + ' — ' +
+        h(F.etiquetaPlazo(a.linea ? a.linea.fecha : a.tipo === 'pago' ? a.item.fecha : a.item.entrega)) + '</p>').join('') : '<p>No tienes avisos pendientes.</p>') +
       '<p class="nota">También te llegan por correo a las 8:00 a. m. si activaste el aviso diario (paso 7 de la guía).</p></section>' : '';
 
     const kpis = '<div class="kpis">' +
@@ -406,7 +485,7 @@
 
     if (escritorio.matches) {
       const lab = tareasAbiertas().sort(porFecha('entrega')).slice(0, 6);
-      const pag = pagosPendientes().sort(porFecha('fecha')).slice(0, 6);
+      const pag = E.agrupar(pagosPendientes().sort(porFecha('fecha'))).slice(0, 6);
       return '<div class="pagina">' +
         '<header class="cab-escritorio"><div><p class="sub">' + h(F.larga(hoy)) + ' de ' + hoyD.getFullYear() + '</p><h1>Hola' + h(nombre) + '</h1></div>' +
         '<div class="acciones">' + botonAvisos(avisos.length + (qHoy ? 1 : 0)) +
@@ -416,12 +495,13 @@
           '<section class="caja"><div class="caja-cab"><h2>Laboral · próximas entregas</h2><a href="#/laboral">Ver tablero</a></div>' +
             '<div class="lista">' + (lab.length ? lab.map((t) => tarjetaTarea(t, false)).join('') : vacio('No hay entregas pendientes.')) + '</div></section>' +
           '<section class="caja"><div class="caja-cab"><h2>Pagos · próximos</h2><a href="#/pagos">Ver todos</a></div>' +
-            '<div class="lista">' + (pag.length ? pag.map((p) => tarjetaPago(p, false)).join('') : vacio('No hay pagos pendientes.')) + '</div></section>' +
+            '<div class="lista">' + (pag.length ? pag.map((g) => (g.l.length > 1 ? tarjetaGrupo(g, false) : tarjetaPago(g.l[0], false))).join('') : vacio('No hay pagos pendientes.')) + '</div></section>' +
         '</div></div>';
     }
 
     const items = tareasAbiertas().filter((t) => F.diasHasta(t.entrega) <= 1).map((t) => ({ f: t.entrega, html: tarjetaTarea(t, true) }))
-      .concat(pagosPendientes().concat(cobrosPendientes()).filter((p) => F.diasHasta(p.fecha) <= 1).map((p) => ({ f: p.fecha, html: tarjetaPago(p, true) })))
+      .concat(E.agrupar(pagosPendientes().concat(cobrosPendientes()).filter((p) => F.diasHasta(p.fecha) <= 1).sort(porFecha('fecha')))
+        .map((g) => ({ f: g.fecha, html: g.l.length > 1 ? tarjetaGrupo(g, true) : tarjetaPago(g.l[0], true) })))
       .sort((a, b) => a.f.localeCompare(b.f));
 
     return '<div class="pagina movil">' +
@@ -646,7 +726,7 @@
       (escritorio.matches ? '<a class="btn" href="#/pago/nuevo">+ Nuevo pago</a>' : '') + '</header>' +
       (!cat && catsMes.length > 1 ? resumenCategorias(rTodo.delMes, catsMes) : '') +
       '<div class="lista">' +
-        (urgentes.length ? seccion('Pendientes', urgentes.map((p) => tarjetaPago(p)).join('')) : '') +
+        (urgentes.length ? seccion('Pendientes', tarjetasPagos(urgentes)) : '') +
         gruposPorQuincena(proximos) +
         (!urgentes.length && !proximos.length ? vacio(r.delMes.length ? 'Todo pagado este mes.' : (cat ? 'No hay pagos de ' + cat + ' en este mes.' : 'No hay pagos en este mes. Toca + para agregar uno.')) : '') +
         (pagadosL.length ? seccion('Pagados en ' + F.MESES[m] + ' · ' + pagadosL.length, pagadosL.map(filaPagado).join('')) : '') +
@@ -662,7 +742,7 @@
       if (g) g.l.push(p); else grupos.push({ q, l: [p] });
     });
     return grupos.map((g) => '<p class="seccion seccion-q"><span>Con la quincena del ' + h(F.corta(g.q)) + '</span><span>' + F.dinero(sumaMontos(g.l)) + '</span></p>' +
-      g.l.map((p) => tarjetaPago(p)).join('')).join('');
+      tarjetasPagos(g.l)).join('');
   }
 
   // Cuánto suma cada categoría en el mes y cuánto falta. Tocar una fila la filtra.
@@ -2670,6 +2750,8 @@
         if (p && p.variable) pedirValorReal(p); else marcarPagado(id);
         break;
       }
+      case 'pagado-grupo': marcarPagadoGrupo(String(valor).split(',').filter(Boolean), el.getAttribute('data-nombre') || 'Pago'); break;
+      case 'ver-grupo': ui.entAbiertas[valor] = !ui.entAbiertas[valor]; render(); break;
       case 'avisos': ui.verAvisos = !ui.verAvisos; render(); break;
       case 'filtro': ui.laboralFiltro = valor; render(); break;
       case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;

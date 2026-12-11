@@ -322,6 +322,8 @@ function calcularAvisos(pagos, tareas, hoy, diasQuincena) {
     if (d < 0) grupos.vencidos.push({ tipo: 'tarea', d: d, item: t });
     else if (clave[d]) grupos[clave[d]].push({ tipo: 'tarea', d: d, item: t });
   });
+  // Lo que se le paga a una misma entidad (varias cuotas de Falabella, por ejemplo) es un solo aviso.
+  ['vencidos', 'hoy', 'manana', 'tres'].forEach(function (k) { grupos[k] = agruparAvisos_(grupos[k]); });
   Object.keys(grupos).forEach(function (k) { grupos[k].sort(function (a, b) { return a.d - b.d; }); });
   grupos.total = grupos.vencidos.length + grupos.hoy.length + grupos.manana.length + grupos.tres.length;
   grupos.quincena = null;
@@ -329,7 +331,7 @@ function calcularAvisos(pagos, tareas, hoy, diasQuincena) {
     var hasta = quincenaSiguiente(hoy, diasQuincena);
     var lq = pagos.filter(function (p) { return p.pagado !== true && p.tipo !== 'cobro' && p.fecha && String(p.fecha).slice(0, 10) < hasta; })
       .sort(function (a, b) { return String(a.fecha).localeCompare(String(b.fecha)); });
-    grupos.quincena = { hasta: hasta, pagos: lq, total: lq.reduce(function (s, p) { return s + (Number(p.monto) || 0); }, 0) };
+    grupos.quincena = { hasta: hasta, pagos: entAgrupar(lq).map(pagoDeGrupo_), total: lq.reduce(function (s, p) { return s + (Number(p.monto) || 0); }, 0) };
     grupos.total += 1;
   }
   return grupos;
@@ -825,4 +827,60 @@ function quincenaSiguiente(iso, dias) { return quincenasCerca(iso, dias).filter(
 function quincenaDe(iso, dias) { var l = quincenasCerca(iso, dias).filter(function (x) { return x <= iso; }); return l[l.length - 1]; }
 
 // Para las pruebas automáticas en Node (no afecta a Apps Script).
-if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo, armarPush: armarPush, desdeFirestore_: desdeFirestore_, mezclar_: mezclar_, conExtras_: conExtras_, columnasDe_: columnasDe_, celda_: celda_, escribirTodo_: escribirTodo_, fechaQuincena: fechaQuincena, festivosColombia: festivosColombia, recFaltantes: recFaltantes };
+// ---------------------------------------------------------------------------
+// Pagos agrupados por entidad (misma lógica que js/entidades.js; la prueba compara que sea igual)
+// ---------------------------------------------------------------------------
+
+// --- inicio: entidades ---
+// Nombre de la entidad a la que se paga, o '' si el pago va solo.
+function entNombre(p) {
+  if (!p || p.tipo === 'cobro') return '';
+  if (p.tjAjuste) return String(p.tjAjuste).trim();
+  if (p.plan && p.contraparte) return String(p.contraparte).trim();
+  return '';
+}
+// Clave para comparar nombres: sin mayúsculas, tildes ni espacios de más.
+function entClave(nombre) {
+  var s = String(nombre || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  var tildes = { 'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u', 'ü': 'u' };
+  return s.replace(/[áéíóúü]/g, function (c) { return tildes[c]; });
+}
+// Agrupa una lista (ya ordenada) conservando el orden: cada grupo queda donde aparece su
+// primer pago. Devuelve [{ clave, nombre, l: [pagos], monto, fecha (la más temprana) }];
+// los pagos sueltos son grupos de uno con clave ''.
+function entAgrupar(lista) {
+  var grupos = [], porClave = {};
+  (lista || []).forEach(function (p) {
+    var nombre = entNombre(p), clave = entClave(nombre), g = clave ? porClave[clave] : null;
+    if (!g) {
+      g = { clave: clave, nombre: nombre, l: [], monto: 0, fecha: '' };
+      grupos.push(g);
+      if (clave) porClave[clave] = g;
+    }
+    g.l.push(p);
+    g.monto += Number(p.monto) || 0;
+    var f = String(p.fecha || '').slice(0, 10);
+    if (f && (!g.fecha || f < g.fecha)) g.fecha = f;
+  });
+  return grupos;
+}
+// --- fin: entidades ---
+
+// Junta en una sola línea los pagos de una misma entidad (Falabella, Nequi, una tarjeta…).
+function pagoDeGrupo_(g) {
+  if (g.l.length === 1) return g.l[0];
+  var n = g.nombre.charAt(0).toUpperCase() + g.nombre.slice(1);
+  return { concepto: n, monto: g.monto, fecha: g.fecha, categoria: g.l.length + ' conceptos', grupo: g.l, pagado: false };
+}
+function agruparAvisos_(lista) {
+  var otros = lista.filter(function (a) { return a.tipo !== 'pago'; });
+  var pagos = lista.filter(function (a) { return a.tipo === 'pago'; })
+    .sort(function (a, b) { return String(a.item.fecha).localeCompare(String(b.item.fecha)); });
+  var d = {};
+  pagos.forEach(function (a) { d[a.item.id || a.item.concepto] = a.d; });
+  return entAgrupar(pagos.map(function (a) { return a.item; })).map(function (g) {
+    return { tipo: 'pago', d: d[g.l[0].id || g.l[0].concepto], item: pagoDeGrupo_(g) };
+  }).concat(otros);
+}
+
+if (typeof module !== 'undefined') module.exports = { calcularAvisos: calcularAvisos, armarCorreo: armarCorreo, armarPush: armarPush, desdeFirestore_: desdeFirestore_, mezclar_: mezclar_, conExtras_: conExtras_, columnasDe_: columnasDe_, celda_: celda_, escribirTodo_: escribirTodo_, fechaQuincena: fechaQuincena, festivosColombia: festivosColombia, recFaltantes: recFaltantes, entAgrupar: entAgrupar };
