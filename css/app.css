@@ -200,6 +200,19 @@ button.chip.activo { background: var(--primario-claro); color: var(--primario); 
 .totales p { font-size: 12px; color: var(--suave); font-weight: 500; }
 .totales strong { display: block; margin-top: 4px; font-size: 20px; font-weight: 700; }
 
+/* pagos agrupados por entidad (Falabella, Nequi…): un solo pago con sus conceptos adentro */
+.grupo-ent .cuerpo > .fila { display: flex; align-items: center; gap: 10px; }
+.grupo-ent .cuerpo > .fila .crece { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.grupo-ent .titulo { display: inline-flex; align-items: center; gap: 6px; }
+.grupo-ent .flecha { color: var(--suave); display: inline-flex; }
+.conceptos { list-style: none; margin: 2px 0 0; padding: 8px 0 0; border-top: 1px solid var(--borde); display: flex; flex-direction: column; gap: 8px; }
+.conceptos li { display: flex; align-items: center; gap: 10px; }
+.conceptos .crece { min-width: 0; }
+.conceptos .titulo { font-size: 14px; font-weight: 500; }
+.conceptos .monto-concepto { font-size: 14px; white-space: nowrap; }
+.conceptos .btn-pagado { height: 30px; padding: 0 10px; font-size: 12px; }
+@media (max-width: 380px) { .conceptos li { flex-wrap: wrap; } .conceptos .crece { flex-basis: 100%; } .conceptos .monto-concepto { margin-right: auto; } }
+
 /* ---------- calendario ---------- */
 .calendario { background: var(--superficie); border: 1px solid var(--borde); border-radius: 18px; padding: 12px 8px 10px; }
 .dows, .rejilla { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
