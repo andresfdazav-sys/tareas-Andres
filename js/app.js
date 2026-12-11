@@ -2372,12 +2372,35 @@
       '</div></div>';
   }
 
+  const cambiosTxt = (n) => n + (n === 1 ? ' cambio' : ' cambios');
+
+  // Franja arriba (también en el celular, donde no se ve la barra lateral) cuando no hay señal
+  // o quedan cambios hechos sin señal por subir a la nube.
+  function pintarAvisoRed() {
+    const el = document.getElementById('aviso-red');
+    if (!el) return;
+    let txt = '';
+    let clase = 'aviso-red';
+    if (S.conectado() && st.sinConexion) {
+      txt = st.porEnviar ? 'Sin conexión · ' + cambiosTxt(st.porEnviar) + ' por enviar' : 'Sin conexión · Puedes seguir usando la app';
+    } else if (S.configurado() && !S.conectado() && st.sinConexion) {
+      txt = 'Sin conexión';
+    } else if (S.conectado() && st.cargado && st.pendientes) {
+      txt = 'Enviando ' + cambiosTxt(st.porEnviar || 1) + '…';
+      clase += ' enviando';
+    }
+    el.hidden = !txt;
+    el.className = clase;
+    if (el.textContent !== txt) el.textContent = txt;
+    document.body.classList.toggle('con-aviso-red', !!txt);
+  }
+
   function textoEstadoSync() {
     if (!S.conectado()) return 'Modo local: los datos solo viven en este dispositivo.';
     if (st.error) return st.error;
     if (!st.cargado) return 'Cargando tus datos…';
-    if (st.sinConexion) return 'Sin conexión. Tus cambios quedan guardados y se envían solos al volver la señal.';
-    if (st.pendientes) return 'Enviando cambios…';
+    if (st.sinConexion) return 'Sin conexión. Puedes ver, crear y marcar tareas y pagos: quedan guardados en este dispositivo y se envían solos al volver la señal.' + (st.porEnviar ? ' Por enviar: ' + cambiosTxt(st.porEnviar) + '.' : '');
+    if (st.pendientes) return 'Enviando ' + cambiosTxt(st.porEnviar || 1) + '…';
     return 'Todo sincronizado' + (st.ultimoSync ? ' · ' + new Date(st.ultimoSync).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : '');
   }
 
@@ -2557,6 +2580,7 @@
       $vista.innerHTML = vistaEntrar();
       ultimaVista = null;
       document.title = 'Mis tareas';
+      pintarAvisoRed();
       return;
     }
     const enfocado = document.activeElement && document.activeElement.id;
@@ -2611,9 +2635,10 @@
     });
     const ind = document.getElementById('estado-conexion');
     if (ind) {
-      ind.textContent = !S.conectado() ? 'Modo local' : st.error ? 'Sin sincronizar' : !st.cargado ? 'Cargando…' : st.sinConexion ? 'Sin conexión' : st.pendientes ? 'Enviando cambios…' : 'Sincronizado';
+      ind.textContent = !S.conectado() ? 'Modo local' : st.error ? 'Sin sincronizar' : !st.cargado ? 'Cargando…' : st.sinConexion ? 'Sin conexión' + (st.porEnviar ? ' · ' + st.porEnviar + ' por enviar' : '') : st.pendientes ? 'Enviando cambios…' : 'Sincronizado';
       ind.className = 'estado-conexion ' + (!S.conectado() || !st.cargado || st.sinConexion || st.pendientes ? 'local' : st.error ? 'error' : 'ok');
     }
+    pintarAvisoRed();
     const es = $vista.querySelector('.estado-sync');
     if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
     const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', graficas: 'Gráficas', 'plan-deudas': 'Plan de préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };

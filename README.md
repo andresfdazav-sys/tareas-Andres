@@ -5,7 +5,9 @@ por correo 3 días antes, 1 día antes y el mismo día.
 
 - **App web instalable (PWA)** en HTML, CSS y JavaScript, sin dependencias. Se publica con GitHub Pages.
 - **Firebase (plan gratuito):** entras con tu cuenta de Google y **Firestore** guarda los datos y los
-  sincroniza al instante entre el celular, la tablet y el PC. Funciona sin conexión.
+  sincroniza al instante entre el celular, la tablet y el PC. Funciona sin conexión: puedes ver, crear y marcar
+  tareas y pagos sin señal; arriba sale "Sin conexión · N cambios por enviar" y todo se sube solo al volver la red.
+  (Hay que abrir la app con internet al menos una vez en cada dispositivo.)
 - **Google Apps Script** lee Firestore cada mañana y envía el correo de avisos (8 a. m. Bogotá);
   además copia los datos a una Hoja de Google como respaldo. Opcionalmente crea eventos en Google Calendar.
 
