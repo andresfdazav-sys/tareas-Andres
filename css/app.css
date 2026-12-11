@@ -765,3 +765,9 @@ body.con-aviso-red .pagina { padding-top: calc(52px + env(safe-area-inset-top));
   .aviso-red { left: calc(248px + (100vw - 248px) / 2); top: 12px; }
   body.con-aviso-red .pagina { padding-top: 56px; }
 }
+
+/* Tarjeta: pago del mes según el extracto */
+.pago-tj li.total-tj { font-weight: 600; }
+.pago-tj .enlace-fila { background: none; border: 0; padding: 0; text-align: left; font: inherit; color: var(--texto); cursor: pointer; text-decoration: underline; text-decoration-color: var(--borde-campo); text-underline-offset: 3px; }
+.pago-tj .aviso-tj { margin-top: 8px; }
+.fila-minimo { flex-wrap: wrap; }
