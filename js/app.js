@@ -1067,7 +1067,7 @@
     cuotasMes.sort(porFecha('fecha'));
     const sumaMes = sumaMontos(cuotasMes);
     const ext = (cfg.extractos || {})[mes];
-    const minimo = ext ? Number(ext.minimo) || 0 : 0;
+    const minimo = ext ? Number(ext.minimo) || 0 : 0, total = ext ? Number(ext.total) || 0 : 0;
     const capExt = ext ? Number(ext.capital) || 0 : 0, intExt = ext ? Number(ext.intereses) || 0 : 0, cargos = ext ? Number(ext.cargos) || 0 : 0;
     // Si el extracto trae el abono a capital, se compara con el capital de las cuotas (los intereses los calcula el banco por días).
     const capMes = cuotasMes.reduce((s2, c) => s2 + (Number(c.capital) || (Number(c.interes) ? 0 : Number(c.monto) || 0)), 0);
@@ -1076,7 +1076,7 @@
     const usado = compras.filter((x) => x.falta > 0).reduce((s2, x) => s2 + usadoCompra(x), 0);
     const cupo = Number(cfg.cupo) || 0;
     return {
-      nombre: cfg.nombre || nombre, cfg, compras, mes, cuotasMes, sumaMes, minimo, dif, porCapital, capExt, intExt, cargos, capMes,
+      nombre: cfg.nombre || nombre, cfg, compras, mes, cuotasMes, sumaMes, minimo, total, dif, porCapital, capExt, intExt, cargos, capMes,
       cuadra: minimo ? Math.abs(dif) <= TOLERANCIA_MINIMO : null, usado, cupo, disponible: cupo ? cupo - usado : null,
     };
   }
@@ -1084,7 +1084,10 @@
   function filaTarjeta(t) {
     const pct = t.cupo ? Math.min(100, Math.round(t.usado / t.cupo * 100)) : 0;
     const mesTj = F.MESES[Number(t.mes.slice(5)) - 1];
-    const estado = t.cuadra === true ? 'el mínimo de ' + mesTj + ' cuadra'
+    const otros = faltaParaMinimo(t);
+    if (t.minimo && otros > TOLERANCIA_MINIMO) t = Object.assign({}, t, { cuadra: null });
+    const estado = t.minimo && otros > TOLERANCIA_MINIMO ? 'mínimo de ' + mesTj + ' ' + F.dinero(t.minimo) + ', con ' + F.dinero(otros) + ' de otros cargos'
+      : t.cuadra === true ? 'el mínimo de ' + mesTj + ' cuadra'
       : t.cuadra === false ? 'el mínimo de ' + mesTj + ' no cuadra por ' + F.dinero(Math.abs(t.dif))
         : t.cuotasMes.length ? 'falta el pago mínimo de ' + mesTj : '';
     return '<button type="button" class="fila-plan' + (t.cuadra === false ? ' alerta' : '') + '" data-accion="ver-tarjeta" data-valor="' + h(t.nombre) + '">' +
@@ -1092,6 +1095,25 @@
       (t.cupo ? '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' : '') +
       '<span class="meta">' + (t.cupo ? 'Cupo ' + F.dinero(t.cupo) + ' · ' : 'Sin cupo anotado · ') + 'cuotas de ' + mesTj + ' ' + F.dinero(t.sumaMes) +
       (estado ? ' · <span class="' + (t.cuadra === false ? 't-urgente' : t.cuadra ? 't-ok' : '') + '">' + h(estado) + '</span>' : '') + '</span></button>';
+  }
+  // Lo que toca pagar de la tarjeta este mes, según el extracto.
+  function pagoMesTj(t) {
+    if (!t.minimo && !t.total) return '';
+    const aj = ajusteTarjeta(t.nombre, t.mes);
+    const falta = faltaParaMinimo(t);
+    const fila = (txt, v, extra) => '<li' + (extra ? ' class="' + extra + '"' : '') + '><span class="crece">' + txt + '</span><strong>' + v + '</strong></li>';
+    let html = '<section class="resumen-credito pago-tj"><h2 class="h-sub">Pago de ' + h(textoMes(t.mes).toLowerCase()) + '</h2><ul>';
+    if (t.minimo) {
+      html += fila('Tus cuotas anotadas', F.dinero(t.sumaMes));
+      if (aj) html += '<li><button type="button" class="crece enlace-fila" data-accion="editar-pago" data-id="' + h(aj.id) + '">Otros cargos sin registrar' + (aj.pagado ? ' <span class="t-ok">· pagado</span>' : ' <span class="suave">· en tu quincena el ' + h(F.corta(aj.fecha)) + '</span>') + '</button><strong>' + F.dinero(aj.monto) + '</strong></li>';
+      html += fila('Pago mínimo', F.dinero(t.minimo), 'total-tj');
+    }
+    if (t.total) html += fila('Pago total' + (t.minimo ? ' <span class="suave">(sin intereses el mes siguiente)</span>' : ''), F.dinero(t.total));
+    html += '</ul>';
+    if (t.minimo && falta < -TOLERANCIA_MINIMO) html += '<p class="aviso-tj mal">Tus cuotas suman ' + F.dinero(-falta) + ' más que el pago mínimo. Revisa si una cuota quedó con otro valor o pasa al extracto siguiente por la fecha de corte.</p>';
+    else if (aj) html += '<p class="ayuda-campo">Son gastos que no anotaste, cuota de manejo, seguros o intereses. Si después anotas una compra de este mes, este valor baja solo.</p>';
+    if (t.total && t.minimo && t.total > t.minimo) html += '<p class="ayuda-campo">Si solo pagas el mínimo, lo demás (' + F.dinero(t.total - t.minimo) + ') sigue en cuotas y genera intereses. Si te alcanza, paga el total.</p>';
+    return html + '</section>';
   }
   function vistaTarjeta(nombre) {
     if (!tjDe(nombre) && !tarjetasUsadas().some((n) => mismaTj(n, nombre))) return vacioNoEncontrado('#/cuotas');
@@ -1110,11 +1132,11 @@
     } else if (t.cuadra === true) {
       res = '<p class="aviso-tj ok">' + icono('check', 16, 2.6) + '<span>Cuadra: el pago mínimo es igual a la suma de tus cuotas' + (t.cargos ? ' más la cuota de manejo y seguros (' + F.dinero(t.cargos) + ')' : '') + (t.dif ? ' (diferencia de ' + F.dinero(Math.abs(t.dif)) + ' por redondeo)' : '') + '.</span></p>';
     } else if (t.cuadra === false && t.dif > 0) {
-      res = '<p class="aviso-tj mal"><strong>No cuadra.</strong> El banco te cobra ' + F.dinero(t.dif) + ' más que la suma de tus cuotas. Puede ser la cuota de manejo, un seguro, intereses o una compra que no has anotado.</p>';
+      res = ''; // la diferencia queda como "otros cargos" (ver pagoMesTj)
     } else if (t.cuadra === false) {
       res = '<p class="aviso-tj mal"><strong>No cuadra.</strong> El banco te cobra ' + F.dinero(-t.dif) + ' menos que la suma de tus cuotas. Revisa si una cuota quedó con otro valor o en otro mes, o si una compra pasa al extracto siguiente por la fecha de corte.</p>';
     } else if (t.cuotasMes.length) {
-      res = '<p class="ayuda-campo">Escribe el pago mínimo que sale en el extracto y la app revisa que sea igual a la suma de tus cuotas.</p>';
+      res = '<p class="ayuda-campo">Escribe el pago mínimo del extracto. Lo que pase de tus cuotas (gastos sin registrar, cuota de manejo, intereses) queda como un pago en tu quincena.</p>';
     }
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab-form"><a href="#/cuotas" class="enlace">Volver</a><h1>' + h(t.nombre) + '</h1><a class="enlace" href="#/tarjeta/' + enc + '/editar">Editar</a></header>' +
@@ -1126,10 +1148,11 @@
       '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
       '<button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
       (t.cuotasMes.length ? '<ul class="lista-tj">' + t.cuotasMes.map((c) => '<li' + (c.pagado ? ' class="hecha"' : '') + '><button type="button" class="crece" data-accion="ver-plan" data-id="' + h(c.plan) + '"><span>' + h(c.planNombre) + '</span><span class="meta">Cuota ' + c.cuota + ' de ' + c.cuotas + ' · ' + (c.pagado ? 'pagada' : F.corta(c.fecha)) + '</span></button><strong>' + F.dinero(c.monto) + '</strong></li>').join('') +
-        '<li class="destacada"><span class="crece">Suma de tus cuotas</span><strong>' + F.dinero(t.sumaMes) + '</strong></li></ul>' : vacio('No tienes cuotas aquí en ' + textoMes(t.mes).toLowerCase() + '.')) +
+        '<li class="destacada"><span class="crece">Suma de tus cuotas</span><strong>' + F.dinero(t.sumaMes) + '</strong></li></ul>' : t.minimo ? '' : vacio('No tienes cuotas aquí en ' + textoMes(t.mes).toLowerCase() + '.')) +
       '<form id="form-minimo" class="formulario fila-minimo" novalidate><input type="hidden" name="tarjeta" value="' + h(t.nombre) + '"><input type="hidden" name="mes" value="' + t.mes + '">' +
       '<div class="campo-grupo crece"><label class="lbl" for="tj-minimo">Pago mínimo del extracto</label><input id="tj-minimo" name="minimo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(t.minimo)) + '" placeholder="$ 0"></div>' +
-      '<button type="submit" class="btn secundario">Revisar</button></form>' + res + '</section>' +
+      '<div class="campo-grupo crece"><label class="lbl" for="tj-total">Pago total <span class="suave">(opcional)</span></label><input id="tj-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(t.total)) + '" placeholder="$ 0"></div>' +
+      '<button type="submit" class="btn secundario">Guardar</button></form>' + pagoMesTj(t) + res + '</section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras y créditos</h2><a href="#/plan/nuevo/compra" data-accion="compra-tj" data-valor="' + h(t.nombre) + '">+ Agregar</a></div>' +
       '<a class="btn secundario ancho" href="#/tarjeta/' + enc + '/pegar">Pegar lista de compras</a>' +
       '<div class="por-cat">' + (activas.length ? listaAgrupada(activas, filaEnCupo) : vacio('No tienes compras ni créditos pendientes aquí.')) + '</div>' +
@@ -1175,17 +1198,60 @@
     location.hash = '#/tarjeta/' + encodeURIComponent(nombre);
     toast(previo ? 'Guardado' : 'Agregado');
   }
+  // ---------- El extracto manda ----------
+  // El pago mínimo del extracto es lo que de verdad toca pagar. Lo que el banco cobra de más
+  // (gastos que no anotaste, cuota de manejo, seguros, intereses) queda como un pago normal
+  // "Tarjeta X · otros cargos" con la fecha de pago, para que cuente en la quincena y en los avisos.
+  const idAjusteTj = (nombre, mes) => 'tj-' + String(nombre).trim().toLowerCase().replace(/[^a-z0-9áéíóúñü]+/g, '-') + '-' + mes;
+  const ajusteTarjeta = (nombre, mes) => todos().find((p) => p.tjAjuste && mismaTj(p.tjAjuste, nombre) && p.tjMes === mes) || null;
+  function fechaPagoTj(t) {
+    const [a, m] = t.mes.split('-').map(Number);
+    const ultimo = new Date(a, m, 0).getDate();
+    const dia = Number(t.cfg.diaPago) || (t.cuotasMes.length ? F.aFecha(t.cuotasMes[0].fecha).getDate() : ultimo);
+    return t.mes + '-' + String(Math.min(dia, ultimo)).padStart(2, '0');
+  }
+  // Lo que falta para llegar al mínimo, sin contar el propio ajuste.
+  const faltaParaMinimo = (t) => (t.minimo ? t.minimo - t.sumaMes : 0);
+  // Devuelve true si cambió algo.
+  function sincronizarAjusteTj(nombre, mes) {
+    const t = infoTarjeta(nombre, mes);
+    const previo = ajusteTarjeta(t.nombre, mes);
+    if (previo && previo.pagado) return false; // ya lo pagaste: no se toca
+    const falta = faltaParaMinimo(t);
+    if (falta <= TOLERANCIA_MINIMO) { if (previo) { S.eliminar('pago', previo.id); return true; } return false; }
+    const fecha = fechaPagoTj(t);
+    if (previo && Number(previo.monto) === falta && previo.fecha === fecha) return false;
+    S.upsert('pago', Object.assign({}, previo || {
+      id: idAjusteTj(t.nombre, mes), avisos: '3,1,0', recurrente: false, pagado: false, pagadoEl: '',
+      categoria: categorias().includes('Deudas') ? 'Deudas' : 'Otros',
+    }, {
+      concepto: t.nombre + ' · otros cargos del extracto', monto: falta, fecha, dia: F.aFecha(fecha).getDate(),
+      tjAjuste: t.nombre, tjMes: mes, nota: 'Gastos sin registrar, cuota de manejo, seguros o intereses: diferencia entre el pago mínimo y tus cuotas.',
+    }));
+    return true;
+  }
+  // Si anotas o borras una compra de un mes que ya tiene extracto, los otros cargos se ponen al día solos.
+  function revisarAjustesTj() {
+    if (S.conectado() && (!st.cargado || st.sinConexion || st.pendientes || st.error)) return false;
+    const desde = F.hoyIso().slice(0, 7);
+    let cambio = false;
+    tjConfig().forEach((cfg) => Object.keys(cfg.extractos || {}).forEach((mes) => {
+      if (mes >= desde && Number(cfg.extractos[mes].minimo)) cambio = sincronizarAjusteTj(cfg.nombre, mes) || cambio;
+    }));
+    return cambio;
+  }
   function guardarMinimo(fd) {
     const nombre = String(fd.get('tarjeta') || ''), mes = String(fd.get('mes') || '');
-    const minimo = F.leerMonto(fd.get('minimo'));
+    const minimo = F.leerMonto(fd.get('minimo')), total = F.leerMonto(fd.get('total'));
     const cfg = Object.assign({ nombre }, tjDe(nombre) || {});
     const ext = Object.assign({}, cfg.extractos || {});
-    if (minimo) ext[mes] = Object.assign({}, ext[mes] || {}, { minimo }); else delete ext[mes];
+    if (minimo || total) ext[mes] = Object.assign({}, ext[mes] || {}, { minimo, total }); else delete ext[mes];
     cfg.extractos = ext;
     S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, nombre)).concat([cfg]));
     ui.tjMes = { nombre, mes };
-    const t = infoTarjeta(nombre, mes);
-    toast(!minimo ? 'Pago mínimo borrado' : t.cuadra ? 'El pago mínimo cuadra con tus cuotas' : 'El pago mínimo no cuadra: diferencia de ' + F.dinero(Math.abs(t.dif)));
+    sincronizarAjusteTj(nombre, mes);
+    const t = infoTarjeta(nombre, mes), falta = faltaParaMinimo(t);
+    toast(!minimo ? 'Pago mínimo borrado' : falta > TOLERANCIA_MINIMO ? 'Guardado: ' + F.dinero(falta) + ' de otros cargos quedan como pago el ' + F.corta(fechaPagoTj(t)) : t.cuadra || Math.abs(falta) <= TOLERANCIA_MINIMO ? 'El pago mínimo cuadra con tus cuotas' : 'Guardado: tus cuotas suman más que el mínimo');
   }
 
   // ---------- Pegar una lista de compras de la tarjeta ----------
@@ -1327,7 +1393,7 @@
       '<div class="subir-ext"><label class="btn secundario ancho" for="lt-archivo">' + icono('arriba', 18) + ' Subir extracto (PDF)</label><input id="lt-archivo" type="file" accept="application/pdf,.pdf,.txt,.csv,text/plain,text/csv" class="oculto">' +
       '<div id="lt-clave-box" class="fila-minimo" hidden><div class="campo-grupo crece"><label class="lbl" for="lt-clave">Clave del PDF</label><input id="lt-clave" type="password" class="campo" autocomplete="off" placeholder="Muchos bancos usan tu cédula"></div><button type="button" class="btn secundario" data-accion="abrir-pdf">Abrir</button></div>' +
       '<div id="lt-ext" aria-live="polite"></div>' +
-      '<input type="hidden" name="fext" id="lt-fext"><input type="hidden" name="minExt" id="lt-min"><input type="hidden" name="cupoExt" id="lt-cupo"><input type="hidden" name="capExt"><input type="hidden" name="intExt"><input type="hidden" name="cargosExt"></div>' +
+      '<input type="hidden" name="fext" id="lt-fext"><input type="hidden" name="minExt" id="lt-min"><input type="hidden" name="cupoExt" id="lt-cupo"><input type="hidden" name="capExt"><input type="hidden" name="intExt"><input type="hidden" name="cargosExt"><input type="hidden" name="totalExt"></div>' +
       '<p class="ayuda-campo">El extracto se lee en este dispositivo; no se sube a ningún lado. Lo que la app encuentre queda abajo para que lo revises antes de crear.</p>' +
       '<div class="campo-grupo"><label class="lbl" for="lt-texto">Compras de ' + h(cfg.nombre || nombre) + '</label><textarea id="lt-texto" name="texto" class="campo" rows="8" placeholder="19/06/2026; Compra nacional; 29.930; 30"></textarea></div>' +
       '<div class="dos"><div class="campo-grupo"><label class="lbl" for="lt-tasa">Tasa E.A. % <span class="suave">(opcional)</span></label><input id="lt-tasa" name="tasaEA" class="campo" inputmode="decimal" autocomplete="off" value="' + h(cfg.tasaEA ? String(cfg.tasaEA).replace('.', ',') : '') + '" placeholder="Ej.: 28,5"></div>' +
@@ -1392,7 +1458,7 @@
     const cfg = Object.assign({}, tjDe(d.nombre) || { nombre: d.nombre }, { diaPago: d.cfg.diaPago, diaCorte: d.cfg.diaCorte, tasaEA: d.tasa });
     if (usarExt && cupoExt) cfg.cupo = cupoExt;
     if (usarExt && minExt && fext) {
-      cfg.extractos = Object.assign({}, cfg.extractos || {}, { [fext.slice(0, 7)]: { minimo: minExt, capital: F.leerMonto(fd.get('capExt')), intereses: F.leerMonto(fd.get('intExt')), cargos: F.leerMonto(fd.get('cargosExt')) } });
+      cfg.extractos = Object.assign({}, cfg.extractos || {}, { [fext.slice(0, 7)]: { minimo: minExt, total: F.leerMonto(fd.get('totalExt')), capital: F.leerMonto(fd.get('capExt')), intereses: F.leerMonto(fd.get('intExt')), cargos: F.leerMonto(fd.get('cargosExt')) } });
     }
     S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, d.nombre)).concat([cfg]));
     const hoy = F.hoyIso();
@@ -1446,6 +1512,7 @@
     });
     if (docs.length) S.upsertVarios('pago', docs);
     if (usarExt && fext) ui.tjMes = { nombre: cfg.nombre, mes: fext.slice(0, 7) };
+    if (usarExt && minExt && fext) sincronizarAjusteTj(cfg.nombre, fext.slice(0, 7));
     location.hash = '#/tarjeta/' + encodeURIComponent(cfg.nombre);
     toast(d.buenas.length || d.cambios.length ? [d.buenas.length ? d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas') : '', d.cambios.length ? d.cambios.length + ' puestas al día' : ''].filter(Boolean).join(' y ') : 'Datos del extracto guardados');
   }
@@ -1600,6 +1667,7 @@
     f.elements.capExt.value = x.capital || '';
     f.elements.intExt.value = x.intereses || '';
     f.elements.cargosExt.value = x.cargos || '';
+    f.elements.totalExt.value = x.saldo || '';
     const datos = [
       x.fext ? 'fecha límite ' + F.corta(x.fext) + ' ' + x.fext.slice(0, 4) : '', x.corte ? 'corte ' + F.corta(x.corte) : '',
       x.minimo ? 'pago mínimo ' + F.dinero(x.minimo) : '', x.saldo ? 'pago total ' + F.dinero(x.saldo) : '',
@@ -2908,7 +2976,7 @@
   window.addEventListener('hashchange', () => { ui.verAvisos = false; render(); });
   escritorio.addEventListener('change', render);
   // Si se crean pagos mensuales, el guardado ya vuelve a dibujar la pantalla.
-  const alCambiarDatos = () => { if (!crearRecurrentes()) render(); };
+  const alCambiarDatos = () => { if (!crearRecurrentes() && !revisarAjustesTj()) render(); };
   S.alCambiar(alCambiarDatos);
   S.alMensaje((m) => toast(m));
   // Al volver a la app, redibuja (p. ej. cambia "hoy" si pasó la medianoche).
