@@ -81,6 +81,18 @@ assert.strictEqual(r.map((x) => x.id).join(','), 'a-2027-01,n-2027-02');
 // 13. El Apps Script tiene una copia idéntica de la lógica.
 const fuente = fs.readFileSync(path.join(__dirname, '..', 'js', 'recurrentes.js'), 'utf8');
 const gs = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
+// Pago postergado a la quincena siguiente: su mes sigue siendo el de la fecha límite original.
+// El arriendo del 30 nov pasó al 15 dic: el de diciembre (30 dic) igual se crea.
+r = R.faltantes([pago({ id: 'p', fecha: '2026-12-15', postergadoDe: '2026-11-30', dia: 30 })], '2026-12-10');
+assert.strictEqual(fechas(r), '2026-12-30');
+assert.strictEqual(r[0].id, 'p-2026-12');
+// El de diciembre postergado al 30 dic: se crea el de enero con su día de siempre.
+r = R.faltantes([pago({ id: 'p', fecha: '2026-12-30', dia: 5, postergadoDe: '2026-12-05' })], '2026-12-10');
+assert.strictEqual(fechas(r), '2027-01-05');
+// El de diciembre pasó a enero: no se crea otro diciembre y enero sale el 30.
+r = R.faltantes([pago({ id: 'p', fecha: '2027-01-15', dia: 30, postergadoDe: '2026-12-30' })], '2027-01-02');
+assert.strictEqual(fechas(r), '2027-01-30');
+
 const bloque = (t) => t.slice(t.indexOf('// --- inicio: copiado'), t.indexOf('// --- fin: copiado')).split('\n').map((l) => l.trim()).join('\n');
 assert.strictEqual(bloque(gs), bloque(fuente), 'apps-script/Code.gs debe tener la misma lógica que js/recurrentes.js');
 const ctx = { module: { exports: {} } };

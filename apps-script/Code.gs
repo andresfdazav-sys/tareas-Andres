@@ -675,6 +675,8 @@ function recSumarMeses(s, n, dia) {
 }
 function recMes(s) { return String(s || '').slice(0, 7); }
 function recSerie(p) { return p.serie || p.id; }
+// Fecha límite original: si el pago se postergó a otra quincena, su mes sigue siendo el de antes.
+function recBase(p) { return p.postergadoDe || p.fecha; }
 // Las cuotas, las compras de tarjeta y los préstamos tienen su propio calendario.
 function recEsMensual(p) { return !!p && p.tipo !== 'cobro' && !p.plan && !p.rodante && !!p.fecha; }
 
@@ -694,7 +696,7 @@ function recMontoSiguiente(p) {
 // El pago de la serie de `p` con fecha límite `fecha` (otro mes), listo para guardar.
 function recSiguiente(p, fecha, omitidos) {
   var serie = recSerie(p);
-  var dia = p.dia || recPartes(p.fecha)[2];
+  var dia = p.dia || recPartes(recBase(p))[2];
   var n = {
     id: serie + '-' + recMes(fecha), serie: serie, concepto: p.concepto, monto: recMontoSiguiente(p), fecha: fecha,
     dia: dia, recurrente: true, pagado: false, pagadoEl: '',
@@ -705,7 +707,7 @@ function recSiguiente(p, fecha, omitidos) {
   if (p.notas) n.notas = p.notas;
   if (p.hasta) n.hasta = p.hasta;
   if (p.fechaCargo) {
-    var meses = (recPartes(fecha)[0] - recPartes(p.fecha)[0]) * 12 + recPartes(fecha)[1] - recPartes(p.fecha)[1];
+    var meses = (recPartes(fecha)[0] - recPartes(recBase(p))[0]) * 12 + recPartes(fecha)[1] - recPartes(recBase(p))[1];
     n.diaCargo = p.diaCargo || recPartes(p.fechaCargo)[2];
     n.fechaCargo = recSumarMeses(p.fechaCargo, meses, n.diaCargo);
   }
@@ -724,7 +726,7 @@ function recSeries(pagos) {
   });
   return orden.map(function (s) {
     var g = porSerie[s];
-    var plantilla = g.reduce(function (a, b) { return String(b.fecha) > String(a.fecha) ? b : a; });
+    var plantilla = g.reduce(function (a, b) { return String(recBase(b)) > String(recBase(a)) ? b : a; });
     return { serie: s, grupo: g, plantilla: plantilla };
   });
 }
@@ -744,11 +746,11 @@ function recFaltantes(pagos, hoy) {
     if (!p.recurrente) return;
     var omitidos = recOmitidos(s.grupo);
     var hay = {};
-    s.grupo.forEach(function (x) { hay[recMes(x.fecha)] = true; });
-    var dia = p.dia || recPartes(p.fecha)[2];
+    s.grupo.forEach(function (x) { hay[recMes(recBase(x))] = true; });
+    var dia = p.dia || recPartes(recBase(p))[2];
     var creados = 0;
     for (var k = 1; k <= 600 && creados < MAX_POR_SERIE; k++) {
-      var f = recSumarMeses(p.fecha, k, dia);
+      var f = recSumarMeses(recBase(p), k, dia);
       if (f > limite) break;
       var m = recMes(f);
       if (m < desde || hay[m] || omitidos.indexOf(m) >= 0) continue;

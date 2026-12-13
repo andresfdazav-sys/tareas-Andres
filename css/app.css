@@ -212,6 +212,14 @@ button.chip.activo { background: var(--primario-claro); color: var(--primario); 
 .conceptos .monto-concepto { font-size: 14px; white-space: nowrap; }
 .conceptos .btn-pagado { height: 30px; padding: 0 10px; font-size: 12px; }
 @media (max-width: 380px) { .conceptos li { flex-wrap: wrap; } .conceptos .crece { flex-basis: 100%; } .conceptos .monto-concepto { margin-right: auto; } }
+/* Postergar a la quincena siguiente */
+.acciones-pago { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0; }
+.btn-postergar { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 32px; padding: 0 10px; border-radius: 16px; border: 1px solid var(--borde-campo); background: transparent; color: var(--primario); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.btn-postergar:hover { background: var(--primario-claro); }
+.postergado { display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; align-items: center; gap: 3px; margin-top: 4px; padding: 2px 8px 2px 6px; border-radius: 10px; background: var(--primario-claro); color: var(--primario); font-size: 12px; font-weight: 600; }
+.caja-postergado { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--primario-claro); color: var(--texto); font-size: 14px; }
+.caja-postergado p { display: flex; gap: 6px; margin: 0; }
+.caja-postergado p svg { flex-shrink: 0; margin-top: 3px; color: var(--primario); }
 
 /* ---------- calendario ---------- */
 .calendario { background: var(--superficie); border: 1px solid var(--borde); border-radius: 18px; padding: 12px 8px 10px; }
@@ -632,7 +640,7 @@ img, svg, video { max-width: 100%; }
 .selects-busqueda .campo.select, #cat-buscar { width: 100%; min-width: 0; }
 .pie-busqueda { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
 .pie-busqueda .meta { font-size: 13px; color: var(--suave); }
-.pie-busqueda .enlace { border: 0; background: none; padding: 0; color: var(--primario); font-size: 14px; font-weight: 500; cursor: pointer; min-height: 36px; }
+.pie-busqueda .enlace, .caja-postergado .enlace { border: 0; background: none; padding: 0; color: var(--primario); font-size: 14px; font-weight: 500; cursor: pointer; min-height: 36px; }
 .btn.chico { height: 36px; padding: 0 14px; font-size: 13px; border-radius: 10px; }
 .pie-busqueda .btn.chico { margin-left: auto; }
 .cab-escritorio + .pie-busqueda { margin-bottom: 12px; }
