@@ -4,6 +4,8 @@
 
   const S = window.Store;
   const R = window.Recurrentes;
+  // Fecha límite original del pago (si se postergó a otra quincena, `fecha` es la nueva).
+  const fechaBase = (p) => String(p.postergadoDe || p.fecha || '');
   const E = window.Entidades;
   const st = S.estado;
   const $vista = document.getElementById('vista');
@@ -174,10 +176,10 @@
     if (p.recurrente && R.esMensual(p)) {
       // Crea el mes siguiente (si aún no existe, no lo borraste y no pasa de "hasta").
       const grupo = deLaSerie(p);
-      const fecha = R.sumarMeses(p.fecha, 1, p.dia || F.aFecha(p.fecha).getDate());
+      const fecha = R.sumarMeses(fechaBase(p), 1, p.dia || F.aFecha(fechaBase(p)).getDate());
       const mes = fecha.slice(0, 7);
       const omitidos = R.omitidos(grupo);
-      if (!grupo.some((x) => String(x.fecha).slice(0, 7) === mes) && !omitidos.includes(mes) && !(p.hasta && mes > p.hasta.slice(0, 7))) {
+      if (!grupo.some((x) => fechaBase(x).slice(0, 7) === mes) && !omitidos.includes(mes) && !(p.hasta && mes > p.hasta.slice(0, 7))) {
         siguiente = Object.assign(R.siguiente(p, fecha, omitidos), { categoria: catDe(p) });
         S.upsert('pago', siguiente);
       }
@@ -215,18 +217,55 @@
     });
   }
 
+  // ---------- postergar a la quincena siguiente ----------
+  // El pago pasa al día de la quincena que sigue después de su fecha (o de hoy, si ya venció).
+  // Queda anotada la fecha límite original (`postergadoDe`), para mostrarla y para que el mes del
+  // pago mensual no cambie. Se puede postergar otra vez; "Deshacer" lo deja como estaba.
+  function quincenaParaPostergar(p) {
+    const hoy = F.hoyIso();
+    const f = String(p.fecha).slice(0, 10);
+    return Q.quincenaSiguiente(f > hoy ? f : hoy, diasQ());
+  }
+  function aplicarPostergar(id) {
+    const p0 = todos().find((x) => x.id === id);
+    if (!p0 || p0.pagado || p0.tipo === 'cobro') return null;
+    const nueva = quincenaParaPostergar(p0);
+    const antes = Object.assign({}, p0);
+    S.upsert('pago', Object.assign({}, p0, { fecha: nueva, postergadoDe: fechaBase(p0).slice(0, 10) }));
+    return { antes, nueva };
+  }
+  function postergar(ids, nombre) {
+    const hechos = ids.map(aplicarPostergar).filter(Boolean);
+    if (!hechos.length) return;
+    const fechas = Array.from(new Set(hechos.map((r) => r.nueva))).sort();
+    const a = fechas.length === 1 ? 'la quincena del ' + F.corta(fechas[0]) : 'la siguiente quincena';
+    toast(nombre + (hechos.length > 1 ? ' (' + hechos.length + ' conceptos)' : '') + ' pasa a ' + a, {
+      texto: 'Deshacer',
+      fn: () => hechos.forEach((r) => S.upsert('pago', r.antes)),
+    });
+  }
+  // Vuelve a su fecha límite original (desde el formulario del pago).
+  function quitarPostergado(id) {
+    const p0 = todos().find((x) => x.id === id);
+    if (!p0 || !p0.postergadoDe) return;
+    const n = Object.assign({}, p0, { fecha: p0.postergadoDe });
+    delete n.postergadoDe;
+    S.upsert('pago', n);
+    toast((p0.plan ? p0.planNombre : p0.concepto) + ' vuelve al ' + F.corta(p0.postergadoDe), { texto: 'Deshacer', fn: () => S.upsert('pago', p0) });
+  }
+
   // Borra un pago. Si es de un pago mensual, ese mes queda anotado para que no se vuelva a crear solo.
   function borrarPago(id) {
     const p = todos().find((x) => x.id === id);
     if (!p) return;
     const resto = R.esMensual(p) ? deLaSerie(p).filter((x) => x.id !== id) : [];
-    const plantilla = resto.reduce((a, b) => (!a || String(b.fecha) > String(a.fecha) ? b : a), null);
+    const plantilla = resto.reduce((a, b) => (!a || fechaBase(b) > fechaBase(a) ? b : a), null);
     const anotar = plantilla && (p.recurrente || plantilla.recurrente);
     // Primero se anota el mes borrado; si no, al borrar se volvería a crear solo.
-    if (anotar) S.upsert('pago', Object.assign({}, plantilla, { omitidos: Array.from(new Set(R.omitidos(deLaSerie(p)).concat([String(p.fecha).slice(0, 7)]))).sort() }));
+    if (anotar) S.upsert('pago', Object.assign({}, plantilla, { omitidos: Array.from(new Set(R.omitidos(deLaSerie(p)).concat([fechaBase(p).slice(0, 7)]))).sort() }));
     S.eliminar('pago', id);
     if (anotar) {
-      toast('Pago de ' + F.MESES[F.aFecha(p.fecha).getMonth()] + ' eliminado. Los demás meses siguen igual.');
+      toast('Pago de ' + F.MESES[F.aFecha(fechaBase(p)).getMonth()] + ' eliminado. Los demás meses siguen igual.');
     } else toast('Pago eliminado');
   }
 
@@ -338,6 +377,16 @@
   function botonPagado(p) {
     return '<button type="button" class="btn-pagado" data-accion="pagado" data-id="' + h(p.id) + '">' + (p.tipo === 'cobro' ? 'Recibido' : 'Pagado') + '</button>';
   }
+  // "Pagado" y, debajo, "Postergar" (pasa el pago a la quincena siguiente). Los cobros no se postergan.
+  function botonPostergar(ids, nombre, fechaQ) {
+    return '<button type="button" class="btn-postergar" data-accion="postergar" data-valor="' + h(ids) + '" data-nombre="' + h(nombre) + '" aria-label="Postergar ' + h(nombre) + ' a la quincena del ' + h(F.corta(fechaQ)) + '">' + icono('der', 13, 2.4) + 'Postergar</button>';
+  }
+  function accionesPago(p) {
+    if (p.tipo === 'cobro') return botonPagado(p);
+    return '<div class="acciones-pago">' + botonPagado(p) + botonPostergar(p.id, p.plan ? p.planNombre : p.concepto, quincenaParaPostergar(p)) + '</div>';
+  }
+  // Aviso corto de que el pago se movió: "postergado, vencía el 30 nov".
+  const notaPostergado = (p) => (p.postergadoDe ? 'Postergado · vencía ' + F.corta(p.postergadoDe) : '');
 
   function tarjetaPago(p, compacta) {
     const u = F.urgencia(p.fecha, p.pagado);
@@ -349,6 +398,7 @@
     if (p.recurrente) cuando += ' · Mensual';
     if (p.fechaCargo) cuando += ' · cargo ' + F.corta(p.fechaCargo);
     if (p.plan) cuando += ' · cuota ' + p.cuota + ' de ' + p.cuotas;
+    const post = notaPostergado(p);
     const cobro = p.tipo === 'cobro';
     const accion = p.plan ? 'data-accion="ver-plan" data-id="' + h(p.plan) + '"' : 'data-accion="editar-pago" data-id="' + h(p.id) + '"';
     const titulo = cobro ? 'Te paga ' + p.contraparte : (p.plan ? p.planNombre : p.concepto);
@@ -360,7 +410,8 @@
           '<button type="button" class="titulo" ' + accion + '>' + h(titulo) + '</button>' +
           (compacta ? '<p class="meta">' + (cobro ? 'Préstamo' : 'Pago · ' + h(chip)) + (p.plan ? ' · cuota ' + p.cuota + '/' + p.cuotas : '') + ' · ' + F.dinero(p.monto) + '</p>'
             : '<p class="monto">' + (p.variable ? '<span class="aprox" title="Valor estimado">≈ </span>' : '') + F.dinero(p.monto) + '<span class="chip cat">' + h(chip) + '</span></p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
-        '</div>' + botonPagado(p) +
+          (post ? '<p class="postergado">' + icono('der', 12, 2.4) + h(post) + '</p>' : '') +
+        '</div>' + accionesPago(p) +
       '</div></article>';
   }
 
@@ -388,9 +439,11 @@
     const ultima = g.l.reduce((m, p) => (String(p.fecha) > m ? String(p.fecha).slice(0, 10) : m), g.fecha);
     const cuando = cuandoPago(g.fecha) + (ultima !== g.fecha ? ' a ' + F.corta(ultima) : '');
     const abierto = !!ui.entAbiertas[g.clave];
+    const nPost = g.l.filter((p) => p.postergadoDe).length;
+    const post = nPost === g.l.length ? 'Postergado' : nPost ? nPost + ' postergado' + (nPost > 1 ? 's' : '') : '';
     const conceptos = abierto ? '<ul class="conceptos">' + g.l.map((p) =>
       '<li><div class="crece"><button type="button" class="titulo" ' + (p.plan ? 'data-accion="ver-plan" data-id="' + h(p.plan) + '"' : 'data-accion="editar-pago" data-id="' + h(p.id) + '"') + '>' + h(conceptoDe(p)) + '</button>' +
-      '<p class="meta">' + h(F.corta(p.fecha) + (p.plan ? ' · cuota ' + p.cuota + ' de ' + p.cuotas : '')) + '</p></div>' +
+      '<p class="meta">' + h(F.corta(p.fecha) + (p.plan ? ' · cuota ' + p.cuota + ' de ' + p.cuotas : '') + (p.postergadoDe ? ' · postergado, vencía ' + F.corta(p.postergadoDe) : '')) + '</p></div>' +
       '<strong class="monto-concepto">' + F.dinero(p.monto) + '</strong>' + botonPagado(p) + '</li>').join('') + '</ul>' : '';
     return '<article class="tarjeta grupo-ent u-' + u + '">' +
       '<span class="barra" aria-hidden="true"></span>' +
@@ -401,8 +454,10 @@
               ' <span class="flecha" aria-hidden="true">' + icono(abierto ? 'arriba' : 'abajo', 14, 2.4) + '</span></button>' +
             (compacta ? '<p class="meta">Pago · ' + h(n) + ' · ' + F.dinero(g.monto) + '</p>'
               : '<p class="monto">' + F.dinero(g.monto) + '<span class="chip cat">' + h(n) + '</span></p><p class="cuando u-' + u + '">' + h(cuando) + '</p>') +
+            (post ? '<p class="postergado">' + icono('der', 12, 2.4) + h(post) + '</p>' : '') +
           '</div>' +
-          '<button type="button" class="btn-pagado" data-accion="pagado-grupo" data-valor="' + h(idsGrupo(g)) + '" data-nombre="' + h(nombre) + '">Pagar todo</button>' +
+          '<div class="acciones-pago"><button type="button" class="btn-pagado" data-accion="pagado-grupo" data-valor="' + h(idsGrupo(g)) + '" data-nombre="' + h(nombre) + '">Pagar todo</button>' +
+            botonPostergar(idsGrupo(g), nombre, quincenaParaPostergar({ fecha: g.fecha })) + '</div>' +
         '</div>' + conceptos +
       '</div></article>';
   }
@@ -1143,7 +1198,7 @@
     // El extracto que toca revisar: el de la próxima cuota por pagar (o el de este mes).
     mes = mes || (pend.length ? pend[0].slice(0, 7) : F.hoyIso().slice(0, 7));
     const cuotasMes = [];
-    compras.forEach((x) => x.l.forEach((c) => { if (c.fecha.slice(0, 7) === mes) cuotasMes.push(c); }));
+    compras.forEach((x) => x.l.forEach((c) => { if (fechaBase(c).slice(0, 7) === mes) cuotasMes.push(c); }));
     cuotasMes.sort(porFecha('fecha'));
     const sumaMes = sumaMontos(cuotasMes);
     const ext = (cfg.extractos || {})[mes];
@@ -1300,14 +1355,16 @@
     const falta = faltaParaMinimo(t);
     if (falta <= TOLERANCIA_MINIMO) { if (previo) { S.eliminar('pago', previo.id); return true; } return false; }
     const fecha = fechaPagoTj(t);
-    if (previo && Number(previo.monto) === falta && previo.fecha === fecha) return false;
+    if (previo && Number(previo.monto) === falta && fechaBase(previo) === fecha) return false;
+    // Si lo postergaste, conserva la nueva fecha y solo pone al día la original.
+    const fechas = previo && previo.postergadoDe ? { fecha: previo.fecha, postergadoDe: fecha } : { fecha };
     S.upsert('pago', Object.assign({}, previo || {
       id: idAjusteTj(t.nombre, mes), avisos: '3,1,0', recurrente: false, pagado: false, pagadoEl: '',
       categoria: categorias().includes('Deudas') ? 'Deudas' : 'Otros',
     }, {
-      concepto: t.nombre + ' · otros cargos del extracto', monto: falta, fecha, dia: F.aFecha(fecha).getDate(),
+      concepto: t.nombre + ' · otros cargos del extracto', monto: falta, fecha: fechas.fecha, dia: F.aFecha(fecha).getDate(),
       tjAjuste: t.nombre, tjMes: mes, nota: 'Gastos sin registrar, cuota de manejo, seguros o intereses: diferencia entre el pago mínimo y tus cuotas.',
-    }));
+    }, fechas.postergadoDe ? { postergadoDe: fechas.postergadoDe } : {}));
     return true;
   }
   // Si anotas o borras una compra de un mes que ya tiene extracto, los otros cargos se ponen al día solos.
@@ -1425,7 +1482,8 @@
   function siguienteRodante(c) {
     const saldo = Math.max(0, Number(c.saldoCap) - Number(c.capital || 0));
     if (Number(c.cuota) >= Number(c.cuotas) || saldo < 1) return null;
-    const nx = Object.assign({}, c, { cuota: Number(c.cuota) + 1, saldoCap: saldo, fecha: F.sumarMeses(c.fecha, 1, F.aFecha(c.fecha).getDate()), pagado: false, pagadoEl: '' });
+    const nx = Object.assign({}, c, { cuota: Number(c.cuota) + 1, saldoCap: saldo, fecha: F.sumarMeses(fechaBase(c), 1, F.aFecha(fechaBase(c)).getDate()), pagado: false, pagadoEl: '' });
+    delete nx.postergadoDe;
     const q = proyeccionRodante(nx)[0];
     return Object.assign(nx, { id: c.plan + '-' + nx.cuota, dia: F.aFecha(nx.fecha).getDate(), capital: q.capital, interes: q.interes, monto: q.monto, concepto: c.planNombre + ' · cuota ' + nx.cuota + ' de ' + c.cuotas });
   }
@@ -2216,10 +2274,10 @@
     // Si el pago tiene una categoría que ya no está en la lista, se muestra igual para no perderla.
     const opcionesCat = categorias().includes(catActual) ? categorias() : categorias().concat([catActual]);
     const av = String(p.avisos == null ? '3,1,0' : p.avisos).split(',');
-    const dia = F.aFecha(p.fecha).getDate();
+    const dia = F.aFecha(fechaBase(p)).getDate();
     // Historial de valores de este pago mensual (los meses anteriores y siguientes de la misma serie).
     const serie = existente ? (existente.serie || existente.id) : null;
-    const historial = serie ? pagos().filter((x) => (x.serie || x.id) === serie).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).slice(0, 8) : [];
+    const historial = serie ? pagos().filter((x) => (x.serie || x.id) === serie).sort((a, b) => fechaBase(b).localeCompare(fechaBase(a))).slice(0, 8) : [];
     const montoTxt = p.monto ? Number(p.monto).toLocaleString('es-CO').replace(/,/g, '.') : '';
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
     return '<div class="pagina form">' + cabForm(existente ? 'Editar pago' : 'Nuevo pago', '#/pagos') +
@@ -2234,6 +2292,10 @@
         '<div class="campo-grupo"><label class="lbl" for="p-fecha">Fecha límite</label><input id="p-fecha" name="fecha" type="date" class="campo destacado" required value="' + h(p.fecha) + '" aria-describedby="p-fecha-ayuda"><p class="ayuda-campo" id="p-fecha-ayuda">Los avisos se calculan con esta fecha</p></div>' +
         '<div class="campo-grupo"><label class="lbl" for="p-cargo">Fecha de cargo <span class="suave">(opcional)</span></label><input id="p-cargo" name="fechaCargo" type="date" class="campo" value="' + h(p.fechaCargo || '') + '" aria-describedby="p-cargo-ayuda"><p class="ayuda-campo" id="p-cargo-ayuda">Cuando llega la factura o se carga el valor</p></div>' +
       '</div>' +
+      (existente && p.postergadoDe && !p.pagado
+        ? '<div class="caja-postergado"><p>' + icono('der', 14, 2.4) + '<span>Lo postergaste a la quincena del <strong>' + h(F.corta(p.fecha)) + '</strong>. Su fecha límite era el ' + h(F.corta(p.postergadoDe)) + '.</span></p>' +
+          '<button type="button" class="enlace" data-accion="quitar-postergado" data-id="' + h(p.id) + '">Volver al ' + h(F.corta(p.postergadoDe)) + '</button></div>'
+        : '') +
       interruptor('p-rec', 'recurrente', !!p.recurrente, 'Se repite cada mes', 'El día ' + dia + ' de cada mes. El pago de cada mes se crea solo, un mes antes.') +
       '<div class="campo-grupo" id="p-hasta-grupo"' + (p.recurrente ? '' : ' hidden') + '><label class="lbl" for="p-hasta">Se repite hasta <span class="suave">(opcional)</span></label>' +
         '<input id="p-hasta" name="hasta" type="month" class="campo" value="' + h(p.hasta || '') + '" placeholder="AAAA-MM" aria-describedby="p-hasta-ayuda">' +
@@ -2246,7 +2308,7 @@
         : '') +
       '<fieldset class="recordarme"><legend>Recordarme</legend>' + chk('3', '3 días antes') + chk('1', '1 día antes') + chk('0', 'El mismo día, 8:00 a. m.') + '</fieldset>' +
       (historial.length > 1 ? '<section class="historial"><p class="lbl">Historial de valores</p><ul>' +
-        historial.map((x) => '<li><span class="crece">' + h(F.nombreMes(F.aFecha(x.fecha).getMonth())) + ' ' + F.aFecha(x.fecha).getFullYear() + (x.id === existente.id ? ' (este)' : '') + '</span>' +
+        historial.map((x) => '<li><span class="crece">' + h(F.nombreMes(F.aFecha(fechaBase(x)).getMonth())) + ' ' + F.aFecha(fechaBase(x)).getFullYear() + (x.id === existente.id ? ' (este)' : '') + '</span>' +
           '<span class="meta">' + (x.pagado ? 'Pagado' : 'Pendiente') + '</span><strong>' + F.dinero(x.monto) + '</strong></li>').join('') + '</ul></section>' : '') +
       (existente ? interruptor('p-pagado', 'pagado', !!p.pagado, 'Pagado', p.pagado && p.pagadoEl ? 'Pagado el ' + F.corta(p.pagadoEl) : 'Márcalo cuando lo pagues') : '') +
       '<p class="error-form" role="alert"></p>' +
@@ -2260,18 +2322,22 @@
   // (concepto, categoría, día, avisos, valor variable, hasta). Si deja de repetirse o pasa de "hasta",
   // esos meses se borran.
   function actualizarMesesSiguientes(p) {
-    const mes = p.fecha.slice(0, 7);
-    const siguientes = deLaSerie(p).filter((x) => x.id !== p.id && !x.pagado && String(x.fecha).slice(0, 7) > mes);
-    const sobran = siguientes.filter((x) => !p.recurrente || (p.hasta && String(x.fecha).slice(0, 7) > p.hasta));
+    const mes = fechaBase(p).slice(0, 7);
+    const siguientes = deLaSerie(p).filter((x) => x.id !== p.id && !x.pagado && fechaBase(x).slice(0, 7) > mes);
+    const sobran = siguientes.filter((x) => !p.recurrente || (p.hasta && fechaBase(x).slice(0, 7) > p.hasta));
     sobran.forEach((x) => S.eliminar('pago', x.id));
     const cambios = [];
     siguientes.filter((x) => !sobran.includes(x)).forEach((x) => {
       const n = Object.assign({}, x, {
         concepto: p.concepto, categoria: p.categoria, avisos: p.avisos, variable: p.variable, hasta: p.hasta, recurrente: p.recurrente,
-        dia: p.dia, fecha: R.sumarMeses(x.fecha.slice(0, 7) + '-01', 0, p.dia),
+        dia: p.dia,
       });
+      // Un mes que postergaste conserva su nueva fecha; solo se pone al día la fecha límite original.
+      const nf = R.sumarMeses(fechaBase(x).slice(0, 7) + '-01', 0, p.dia);
+      if (x.postergadoDe) n.postergadoDe = nf; else n.fecha = nf;
       if (p.fechaCargo) {
-        const meses = (F.aFecha(n.fecha).getFullYear() - F.aFecha(p.fecha).getFullYear()) * 12 + F.aFecha(n.fecha).getMonth() - F.aFecha(p.fecha).getMonth();
+        const a1 = F.aFecha(nf), a0 = F.aFecha(fechaBase(p));
+        const meses = (a1.getFullYear() - a0.getFullYear()) * 12 + a1.getMonth() - a0.getMonth();
         n.diaCargo = p.diaCargo; n.fechaCargo = R.sumarMeses(p.fechaCargo, meses, p.diaCargo);
       } else { n.fechaCargo = ''; n.diaCargo = 0; }
       if (JSON.stringify(n) !== JSON.stringify(x)) cambios.push(n);
@@ -2750,6 +2816,8 @@
         if (p && p.variable) pedirValorReal(p); else marcarPagado(id);
         break;
       }
+      case 'postergar': postergar(String(valor).split(',').filter(Boolean), el.getAttribute('data-nombre') || 'Pago'); break;
+      case 'quitar-postergado': quitarPostergado(id); location.hash = '#/pagos'; break;
       case 'pagado-grupo': marcarPagadoGrupo(String(valor).split(',').filter(Boolean), el.getAttribute('data-nombre') || 'Pago'); break;
       case 'ver-grupo': ui.entAbiertas[valor] = !ui.entAbiertas[valor]; render(); break;
       case 'avisos': ui.verAvisos = !ui.verAvisos; render(); break;
@@ -2907,17 +2975,21 @@
       const recurrente = !!fd.get('recurrente');
       const hasta = recurrente ? String(fd.get('hasta') || '').trim() : '';
       if (hasta && !/^\d{4}-\d{2}$/.test(hasta)) { err.textContent = 'Escribe el mes final como AAAA-MM (ej.: 2027-06).'; f.hasta.focus(); return; }
-      if (hasta && hasta < fecha.slice(0, 7)) { err.textContent = 'El mes final no puede ser antes de este pago.'; f.hasta.focus(); return; }
       const id = fd.get('id');
       const previo = id ? pagos().find((p) => p.id === id) : null;
+      // Si estaba postergado y no le cambiaste la fecha, sigue postergado (su mes y su día son los de antes).
+      const postergadoDe = previo && previo.postergadoDe && fecha === previo.fecha ? previo.postergadoDe : '';
+      const base = postergadoDe || fecha;
+      if (hasta && hasta < base.slice(0, 7)) { err.textContent = 'El mes final no puede ser antes de este pago.'; f.hasta.focus(); return; }
       const pagado = previo ? !!fd.get('pagado') : false;
       const p = Object.assign({}, previo || {}, {
         id: id || S.nuevoId(), concepto, monto, fecha, recurrente, hasta,
-        dia: F.aFecha(fecha).getDate(), avisos: fd.getAll('aviso').join(','), pagado,
+        dia: F.aFecha(base).getDate(), avisos: fd.getAll('aviso').join(','), pagado,
         categoria: String(fd.get('categoria') || 'Otros'),
         pagadoEl: pagado ? ((previo && previo.pagadoEl) || F.hoyIso()) : '',
         fechaCargo, diaCargo: fechaCargo ? F.aFecha(fechaCargo).getDate() : 0, variable: !!fd.get('variable'),
       });
+      if (postergadoDe) p.postergadoDe = postergadoDe; else delete p.postergadoDe;
       if (!p.serie) p.serie = p.id;
       // Valor fijo del pago mensual: cambia solo si el nuevo valor es "de aquí en adelante".
       const cambioValor = previo && monto !== Number(previo.monto);
@@ -2926,7 +2998,7 @@
       else if (cambioValor) {
         p.montoBase = monto;
         // Los meses siguientes que ya existen y no se han pagado también toman el nuevo valor.
-        pagos().filter((x) => x.id !== p.id && (x.serie || x.id) === p.serie && !x.pagado && x.fecha > p.fecha)
+        pagos().filter((x) => x.id !== p.id && (x.serie || x.id) === p.serie && !x.pagado && fechaBase(x) > fechaBase(p))
           .forEach((x) => S.upsert('pago', Object.assign({}, x, { monto, montoBase: monto })));
       }
       if (previo && !previo.pagado && pagado) {
