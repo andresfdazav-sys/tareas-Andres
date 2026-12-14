@@ -223,13 +223,15 @@
   // pago mensual no cambie. Se puede postergar otra vez; "Deshacer" lo deja como estaba.
   function quincenaParaPostergar(p) {
     const hoy = F.hoyIso();
-    const f = String(p.fecha).slice(0, 10);
-    return Q.quincenaSiguiente(f > hoy ? f : hoy, diasQ());
+    // Un pago sin fecha (o con una fecha rara) se cuenta desde hoy: nunca debe romper la vista.
+    const f = /^\d{4}-\d{2}-\d{2}/.test(String(p.fecha || '')) ? String(p.fecha).slice(0, 10) : '';
+    try { return Q.quincenaSiguiente(f > hoy ? f : hoy, diasQ()) || ''; } catch (e) { return ''; }
   }
   function aplicarPostergar(id) {
     const p0 = todos().find((x) => x.id === id);
     if (!p0 || p0.pagado || p0.tipo === 'cobro') return null;
     const nueva = quincenaParaPostergar(p0);
+    if (!nueva) return null;
     const antes = Object.assign({}, p0);
     S.upsert('pago', Object.assign({}, p0, { fecha: nueva, postergadoDe: fechaBase(p0).slice(0, 10) }));
     return { antes, nueva };
@@ -379,6 +381,7 @@
   }
   // "Pagado" y, debajo, "Postergar" (pasa el pago a la quincena siguiente). Los cobros no se postergan.
   function botonPostergar(ids, nombre, fechaQ) {
+    if (!fechaQ) return '';
     return '<button type="button" class="btn-postergar" data-accion="postergar" data-valor="' + h(ids) + '" data-nombre="' + h(nombre) + '" aria-label="Postergar ' + h(nombre) + ' a la quincena del ' + h(F.corta(fechaQ)) + '">' + icono('der', 13, 2.4) + 'Postergar</button>';
   }
   function accionesPago(p) {
@@ -2740,6 +2743,7 @@
     }
     const minimoEscrito = ultimaVista === location.hash && document.getElementById('tj-minimo') ? document.getElementById('tj-minimo').value : null;
     let html;
+    try {
     switch (r.vista) {
       case 'laboral': html = vistaLaboral(); break;
       case 'pagos': html = vistaPagos(); break;
@@ -2756,6 +2760,12 @@
       case 'form-plan': html = vistaFormPlan(r.id, r.tipo, r.vinculo); break;
       case 'ajustes': html = vistaAjustes(); break;
       default: html = vistaHoy();
+    }
+    } catch (e) {
+      // Si una vista falla con algún dato, se muestra un aviso en vez de dejar la pantalla en blanco.
+      console.error(e);
+      html = '<div class="pagina"><p class="vacio">Algo falló al mostrar esta pantalla. Tus datos están bien.<br><span class="meta">' + h(e && e.message || e) + '</span></p>' +
+        '<p style="text-align:center"><a class="btn" href="#/hoy" onclick="setTimeout(function(){location.reload()},50)">Volver a Hoy</a></p></div>';
     }
     $vista.innerHTML = html;
     if (minimoEscrito !== null && document.getElementById('tj-minimo')) document.getElementById('tj-minimo').value = minimoEscrito;
