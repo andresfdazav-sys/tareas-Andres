@@ -1856,24 +1856,27 @@
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
     const catActual = x ? catDe(p0) : (categorias().includes('Deudas') ? 'Deudas' : 'Otros');
     const opcionesCat = categorias().includes(catActual) ? categorias() : categorias().concat([catActual]);
-    const lista = prestamo ? personasUsadas() : deuda ? acreedoresUsados() : nombresTarjetas();
+    const lista = prestamo ? personasUsadas() : Array.from(new Set(nombresTarjetas().concat(acreedoresUsados())));
     const tjPre = ui.tjPre || ''; ui.tjPre = '';
-    return '<div class="pagina form">' + cabForm(prestamo ? 'Préstamo que hiciste' : deuda ? 'Préstamo que debes' : (x ? 'Editar compra' : 'Compra a cuotas'), x ? '#/plan/' + encodeURIComponent(id) : '#/cuotas') +
+    return '<div class="pagina form">' + cabForm(prestamo ? 'Préstamo que hiciste' : (x ? 'Editar cuotas' : 'Compra o préstamo a cuotas'), x ? '#/plan/' + encodeURIComponent(id) : '#/cuotas') +
       '<form id="form-plan" class="formulario" novalidate>' +
-      (deuda
-        ? '<div class="campo-grupo"><label class="lbl" for="pl-quien">¿Quién te prestó?</label><input id="pl-quien" name="contraparte" class="campo" required maxlength="60" list="pl-lista" value="' + h(x ? x.contraparte : '') + '" placeholder="Ej.: Banco de Bogotá o Carlos"></div>' +
-          '<div class="campo-grupo"><label class="lbl" for="pl-nombre">Para qué <span class="suave">(opcional)</span></label><input id="pl-nombre" name="nombre" class="campo" maxlength="80" value="' + h(x && !/^Préstamo de /.test(x.nombre) ? x.nombre : '') + '" placeholder="Ej.: Libre inversión"></div>' +
-          '<div class="campo-grupo"><label class="lbl" for="pl-para">¿Lo sacaste para otra persona? <span class="suave">(opcional)</span></label><input id="pl-para" name="paraPersona" class="campo" maxlength="60" list="pl-personas" value="' + h(x ? x.paraPersona : '') + '" placeholder="Ej.: Carlos" aria-describedby="pl-para-ayuda">' +
-          '<datalist id="pl-personas">' + personasUsadas().map((t) => '<option value="' + h(t) + '">').join('') + '</datalist>' +
-          '<p class="ayuda-campo" id="pl-para-ayuda">Si está a tu nombre pero es de otra persona que te lo repone. Al guardar, anotas lo que te va a reponer.</p></div>'
-        : prestamo
+      (prestamo
         ? '<div class="campo-grupo"><label class="lbl" for="pl-quien">' + (p0.vinculo ? '¿Quién te va a reponer?' : '¿A quién le prestaste?') + '</label><input id="pl-quien" name="contraparte" class="campo" required maxlength="60" list="pl-lista" value="' + h(p0.contraparte || '') + '" placeholder="Ej.: Juan Pérez"></div>' +
           '<div class="campo-grupo"><label class="lbl" for="pl-nombre">Para qué <span class="suave">(opcional)</span></label><input id="pl-nombre" name="nombre" class="campo" maxlength="80" value="' + h(x ? (x.nombre !== x.contraparte ? x.nombre : '') : (p0.planNombre || '')) + '" placeholder="Ej.: Arreglo de la moto"></div>'
-        : '<div class="campo-grupo"><label class="lbl" for="pl-nombre">¿Qué compraste?</label><input id="pl-nombre" name="nombre" class="campo" required maxlength="80" value="' + h(x ? x.nombre : '') + '" placeholder="Ej.: Nevera"></div>' +
-          '<div class="campo-grupo"><label class="lbl" for="pl-quien">Tarjeta</label><input id="pl-quien" name="contraparte" class="campo" maxlength="40" list="pl-lista" value="' + h(x ? x.contraparte : tjPre) + '" placeholder="Ej.: Visa Bancolombia"></div>') +
+        // Compras y préstamos que debes usan el mismo formulario; "¿Qué es?" se puede cambiar al editar.
+        : '<div class="campo-grupo"><label class="lbl" for="pl-quien">¿Con quién?</label><input id="pl-quien" name="contraparte" class="campo" maxlength="60" list="pl-lista" value="' + h(x ? x.contraparte : tjPre) + '" placeholder="Ej.: Addi, Visa Bancolombia o Banco de Bogotá"></div>' +
+          (x && x.rodante ? '' : '<fieldset class="campo-grupo cats-elegir"><legend class="lbl">¿Qué es?</legend><div class="chips">' +
+            '<label class="chip-radio"><input type="radio" name="clase" value="compra"' + (deuda ? '' : ' checked') + '><span>Compra</span></label>' +
+            '<label class="chip-radio"><input type="radio" name="clase" value="deuda"' + (deuda ? ' checked' : '') + '><span>Préstamo o avance</span></label></div>' +
+            '<p class="ayuda-campo">Los dos suman igual en el cupo y el extracto de la entidad. Los préstamos además entran al plan para salir de deudas.</p></fieldset>') +
+          '<div class="campo-grupo"><label class="lbl" for="pl-nombre">Descripción <span class="suave" id="pl-nombre-opc"' + (deuda ? '' : ' hidden') + '>(opcional)</span></label><input id="pl-nombre" name="nombre" class="campo" maxlength="80" value="' + h(x && !/^Préstamo de /.test(x.nombre) ? x.nombre : '') + '" placeholder="Ej.: Nevera, Tripleten o Libre inversión"></div>' +
+          '<details class="intereses para-otra" id="pl-para-grupo"' + (deuda ? '' : ' hidden') + (x && x.paraPersona ? ' open' : '') + '><summary>Es para otra persona <span class="suave">(opcional)</span></summary>' +
+          '<div class="campo-grupo"><label class="lbl" for="pl-para">¿Para quién?</label><input id="pl-para" name="paraPersona" class="campo" maxlength="60" list="pl-personas" value="' + h(x ? x.paraPersona : '') + '" placeholder="Ej.: Carlos" aria-describedby="pl-para-ayuda">' +
+          '<datalist id="pl-personas">' + personasUsadas().map((t) => '<option value="' + h(t) + '">').join('') + '</datalist>' +
+          '<p class="ayuda-campo" id="pl-para-ayuda">Si está a tu nombre pero es de otra persona que te lo repone. Al guardar, anotas lo que te va a reponer.</p></div></details>') +
       '<datalist id="pl-lista">' + lista.map((t) => '<option value="' + h(t) + '">').join('') + '</datalist>' +
       '<div class="dos">' +
-        '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : deuda ? '¿Cuánto te prestaron? <span class="suave">(opcional)</span>' : 'Valor de la compra <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : 'Valor total <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-cuota">Valor de cada cuota</label><input id="pl-cuota" name="valorCuota" class="campo destacado" required inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(valorCuota)) + '" placeholder="$ 0"></div>' +
       '</div>' +
       (prestamo ?       '<div class="dos">' +
@@ -2013,7 +2016,7 @@
 
   // Guarda la compra o el préstamo: crea las cuotas que faltan y actualiza las pendientes.
   function guardarPlan(f, fd, err) {
-    const tipo = fd.get('tipo');
+    const tipo = fd.get('tipo') === 'prestamo' ? 'prestamo' : (fd.get('clase') || fd.get('tipo'));
     const prestamo = tipo === 'prestamo';
     const deuda = tipo === 'deuda';
     const contraparte = String(fd.get('contraparte') || '').trim();
@@ -2033,8 +2036,8 @@
     }
     const primera = fd.get('primera');
     if (prestamo && !contraparte) { err.textContent = 'Escribe a quién le prestaste.'; f.contraparte.focus(); return false; }
-    if (deuda && !contraparte) { err.textContent = 'Escribe quién te prestó.'; f.contraparte.focus(); return false; }
-    if (!prestamo && !nombre) { err.textContent = 'Escribe qué compraste.'; f.nombre.focus(); return false; }
+    if (deuda && !contraparte) { err.textContent = 'Escribe con quién es el préstamo (la entidad o la persona).'; f.contraparte.focus(); return false; }
+    if (!prestamo && !nombre) { err.textContent = 'Escribe qué compraste en la descripción.'; f.nombre.focus(); return false; }
     if (!valor) { err.textContent = 'Escribe el valor de cada cuota.'; f.valorCuota.focus(); return false; }
     if (!(n >= 1 && n <= 120)) { err.textContent = 'El número de cuotas debe estar entre 1 y 120.'; f.cuotas.focus(); return false; }
     if (!primera) { err.textContent = 'Elige la fecha de la primera cuota.'; f.primera.focus(); return false; }
@@ -2061,7 +2064,8 @@
       intDesde: calc ? F.hoyIso() : '',
     };
     if (prestamo) comun.tipo = 'cobro';
-    if (deuda) { comun.planTipo = 'deuda'; comun.paraPersona = String(fd.get('paraPersona') || '').trim(); }
+    // Al pasar de préstamo a compra (o al revés) se cambia en todas las cuotas.
+    if (!prestamo) { comun.planTipo = deuda ? 'deuda' : ''; comun.paraPersona = deuda ? String(fd.get('paraPersona') || '').trim() : ''; }
     const vinculo = fd.get('vinculo') || '';
     if (vinculo) comun.vinculo = vinculo;
     for (let i = 1; i <= n; i++) {
@@ -2921,6 +2925,11 @@
     if (t.id === 'p-var') mostrarPreguntaValor();
     if (t.id === 'p-rec') document.getElementById('p-hasta-grupo').hidden = !t.checked;
     if (t.id === 'pl-n' || t.id === 'pl-frec') rehacerFilasCuotas();
+    if (t.name === 'clase') {
+      const esDeuda = t.value === 'deuda';
+      document.getElementById('pl-para-grupo').hidden = !esDeuda;
+      document.getElementById('pl-nombre-opc').hidden = !esDeuda;
+    }
     if (t.dataset && t.dataset.int) mostrarCalculoIntereses();
     if (t.id === 'pl-fecha') rehacerFilasCuotas('primera');
     if (t.id === 'p-fecha' && t.value) document.getElementById('p-rec-ayuda').textContent = 'El día ' + F.aFecha(t.value).getDate() + ' de cada mes';
