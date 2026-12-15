@@ -793,3 +793,14 @@ body.con-aviso-red .pagina { padding-top: calc(52px + env(safe-area-inset-top));
 .pago-tj .enlace-fila { background: none; border: 0; padding: 0; text-align: left; font: inherit; color: var(--texto); cursor: pointer; text-decoration: underline; text-decoration-color: var(--borde-campo); text-underline-offset: 3px; }
 .pago-tj .aviso-tj { margin-top: 8px; }
 .fila-minimo { flex-wrap: wrap; }
+
+/* Pagos: pestañas Mis pagos / A mi nombre / Le presté */
+.seg-pagos { display: flex; background: var(--columna); border-radius: 12px; padding: 3px; gap: 2px; }
+.seg-pagos a { flex: 1; text-align: center; padding: 8px 4px; border-radius: 9px; font-weight: 600; font-size: 13.5px; color: var(--gris-chip-texto); text-decoration: none; line-height: 1.2; }
+.seg-pagos a.activo { background: var(--superficie); color: var(--primario); box-shadow: 0 1px 3px rgba(20, 26, 36, .12); }
+.acciones-deudas { display: flex; gap: 8px; flex-wrap: wrap; }
+.acciones-deudas .btn { flex: 1 1 auto; text-align: center; }
+.entidad .caja-cab h2, .persona .caja-cab h2 { font-size: 17px; }
+.bloque > button.enlace { background: none; border: 0; padding: 2px 0; color: var(--primario); font-weight: 600; font-size: 14px; text-align: left; cursor: pointer; }
+.par-otros { display: flex; flex-direction: column; gap: 6px; }
+.repone { background: var(--superficie); border: 1px dashed var(--borde-campo); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
