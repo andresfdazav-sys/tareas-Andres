@@ -1032,6 +1032,42 @@
     return '<a class="vinculo" href="#/persona/' + encodeURIComponent(d.nombre) + '"><span class="crece"><strong>Ver y compartir lo de ' + h(d.nombre) + '</strong><br><span class="meta">' +
       (prox ? 'Próximo: ' + F.dinero(prox.monto) + ' el ' + F.corta(prox.fecha) : 'Ya te pagó todo') + '</span></span>' + icono('der', 18) + '</a>';
   }
+  // Un crédito a tu nombre y lo que la persona te repone, en una sola tarjeta: por cada cuota,
+  // "Pagué" (a la entidad) y "Me dio" (la persona), cada uno por su lado.
+  function marcaCuota(c, txtSi, txtNo) {
+    if (!c) return '<span class="marca vacia"></span>';
+    if (c.pagado) {
+      const puede = !c.rodante;
+      return '<button type="button" class="marca si" ' + (puede ? 'data-accion="desmarcar-cuota" data-id="' + h(c.id) + '"' : 'disabled') + ' aria-label="' + h(txtSi) + ' el ' + h(F.corta(c.pagadoEl || c.fecha)) + (puede ? '. Toca para desmarcar' : '') + '">' + icono('check', 13, 3) + h(txtSi) + '</button>';
+    }
+    return '<button type="button" class="marca no" data-accion="pagado" data-id="' + h(c.id) + '">' + h(txtNo) + '</button>';
+  }
+  function creditoConPersona(x, otro, titulo, persona) {
+    const ent = x.l.slice().sort((a, b) => a.cuota - b.cuota);
+    const cob = otro.l.slice().sort((a, b) => a.cuota - b.cuota);
+    const pagado = sumaMontos(ent.filter((c) => c.pagado)), recibido = sumaMontos(cob.filter((c) => c.pagado));
+    const debeYa = pagado - recibido;
+    // Cada lado con sus propias cuotas, fechas y montos. Las ya hechas se pliegan.
+    const lista = (l, txt, verbo, planId, cab) => {
+      const fila = (c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '"><span class="num-cuota">' + c.cuota + '</span>' +
+        '<span class="crece"><strong>' + F.dinero(c.monto) + '</strong><span class="meta">' + (c.pagado ? verbo + ' el ' + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
+        marcaCuota(c, txt, txt) + '</li>';
+      const pend = l.filter((c) => !c.pagado), hechas = l.filter((c) => c.pagado);
+      return '<div class="lado"><button type="button" class="cab-lado" data-accion="ver-plan" data-id="' + h(planId) + '"><span class="crece">' + cab + '</span>' + icono('der', 16) + '</button>' +
+        '<ol class="cuotas-dobles">' + pend.map(fila).join('') + '</ol>' +
+        (hechas.length ? '<details class="terminadas"><summary>' + h(txt) + ' · ' + hechas.length + ' de ' + l.length + '</summary><ol class="cuotas-dobles">' + hechas.map(fila).join('') + '</ol></details>' : '') +
+        (!pend.length ? '<p class="meta listo">' + (verbo === 'Pagada' ? 'Ya pagaste todo.' : 'Ya te dio todo.') + '</p>' : '') + '</div>';
+    };
+    return '<div class="credito-otro">' +
+      '<div class="cab-credito"><strong>' + h(titulo) + '</strong>' +
+        '<span class="saldos"><span>Pagaste <b>' + F.dinero(pagado) + '</b></span><span>' + h(persona) + ' te dio <b>' + F.dinero(recibido) + '</b></span>' +
+        '<span>Te falta recibir <b class="t-ok">' + F.dinero(Math.max(0, otro.falta)) + '</b></span></span></div>' +
+      (debeYa > 0 ? '<p class="alerta-plata">Has pagado ' + F.dinero(debeYa) + ' más de lo que ' + h(persona) + ' te ha dado.</p>' : '') +
+      '<div class="lados">' +
+        lista(ent, 'Pagué', 'Pagada', x.id, 'Lo que pagas a <strong>' + h(x.contraparte || 'la entidad') + '</strong><span class="meta">' + ent.filter((c) => c.pagado).length + ' de ' + ent.length + ' cuotas</span>') +
+        lista(cob, 'Me dio', 'Te la dio', otro.id, 'Lo que te paga <strong>' + h(persona) + '</strong><span class="meta">' + cob.filter((c) => c.pagado).length + ' de ' + cob.length + ' cuotas · toca para cambiar fechas o montos</span>') +
+      '</div></div>';
+  }
   // Pestaña "Para otros": créditos o compras a tu nombre que otra persona te repone.
   function vistaParaOtros() {
     const deudas = planes('compra').concat(planes('deuda')).filter((x) => x.paraPersona).sort(porProxima);
@@ -1045,6 +1081,7 @@
       const fila = (x) => {
         const otro = x.vinculo ? planVinculado(x) : null;
         const titulo = (x.nombre && !/^Préstamo de /.test(x.nombre) ? x.nombre : 'Préstamo') + ' (' + x.contraparte + ')';
+        if (otro && otro.id) return creditoConPersona(x, otro, titulo, n);
         return '<div class="par-otros">' + filaPlan(Object.assign({}, x, { tipo: 'deuda', contraparte: titulo, nombre: titulo, paraPersona: '' })) + (otro && otro.id ? filaPlan(otro)
           : '<div class="repone"><p class="meta">¿Cómo te paga ' + h(n) + ' este crédito?</p><div class="acciones-deudas">' +
             '<button type="button" class="btn secundario chico" data-accion="repone-igual" data-id="' + h(x.id) + '">Lo mismo, en las mismas fechas</button>' +
@@ -2047,20 +2084,22 @@
     const deudaBase = !id && vinculoId && cuotasDe(vinculoId).length ? infoPlan(vinculoId, cuotasDe(vinculoId)) : null;
     const p0 = l[0] || (deudaBase ? { contraparte: deudaBase.paraPersona, planNombre: 'Préstamo en ' + deudaBase.contraparte, planTotal: Number(cuotasDe(vinculoId)[0].planTotal) || 0, monto: cuotasDe(vinculoId)[0].monto, vinculo: vinculoId } : {});
     const pend = l.filter((c) => !c.pagado);
-    const valorCuota = pend.length ? pend[0].monto : (p0.monto || '');
+    // El valor que más se repite (en préstamos que hiciste cada cuota puede tener otro valor).
+    const moda = (lista) => { const k = {}; lista.forEach((c) => { k[c.monto] = (k[c.monto] || 0) + 1; }); return Object.keys(k).sort((a, b) => k[b] - k[a])[0]; };
+    const valorCuota = tipo === 'prestamo' && l.length ? Number(moda(l)) : pend.length ? pend[0].monto : (p0.monto || '');
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
     const primera = x ? p0.fecha : F.hoyIso();
     const fin = x && x.tipo !== 'prestamo' && Number(p0.tasaEA) ? finanzasPlan(x) : null;
     const proximaPend = x ? (pend.length ? pend.sort(porFecha('fecha'))[0].fecha : l[l.length - 1].fecha) : F.hoyIso();
     const frec = p0.planFrecuencia || 'mensual';
-    const filasIniciales = l.map((c) => ({ fecha: c.fecha, pagada: !!c.pagado, fija: !!c.pagado }));
+    const filasIniciales = l.map((c) => ({ fecha: c.fecha, pagada: !!c.pagado, fija: !!c.pagado, monto: Number(c.monto) !== Number(valorCuota) ? c.monto : 0 }));
     const av = String(p0.avisos == null ? '3,1,0' : p0.avisos).split(',');
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
     const catActual = x ? catDe(p0) : (categorias().includes('Deudas') ? 'Deudas' : 'Otros');
     const opcionesCat = categorias().includes(catActual) ? categorias() : categorias().concat([catActual]);
     const lista = prestamo ? personasUsadas() : Array.from(new Set(nombresTarjetas().concat(acreedoresUsados())));
     const tjPre = ui.tjPre || ''; ui.tjPre = '';
-    return '<div class="pagina form">' + cabForm(prestamo ? 'Le presté a alguien' : paraOtro ? 'Crédito o compra para otra persona' : (x ? 'Editar cuotas' : 'Compra o crédito a cuotas'), x ? '#/plan/' + encodeURIComponent(id) : (prestamo ? '#/me-deben' : '#/deudas')) +
+    return '<div class="pagina form">' + cabForm(prestamo ? (p0.vinculo ? 'Lo que te repone' : 'Le presté a alguien') : paraOtro ? 'Crédito o compra para otra persona' : (x ? 'Editar cuotas' : 'Compra o crédito a cuotas'), x ? '#/plan/' + encodeURIComponent(id) : (prestamo ? '#/me-deben' : '#/deudas')) +
       '<form id="form-plan" class="formulario" novalidate>' +
       (prestamo
         ? '<div class="campo-grupo"><label class="lbl" for="pl-quien">' + (p0.vinculo ? '¿Quién te va a reponer?' : '¿A quién le prestaste?') + '</label><input id="pl-quien" name="contraparte" class="campo" required maxlength="60" list="pl-lista" value="' + h(p0.contraparte || '') + '" placeholder="Ej.: Juan Pérez"></div>' +
@@ -2090,8 +2129,8 @@
           FRECUENCIAS.map(([v, t]) => '<option value="' + v + '"' + (v === frec ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
       '</div>' +
       '<div class="campo-grupo"><label class="lbl" for="pl-fecha">' + (prestamo ? 'Fecha en que te paga la primera cuota' : 'Fecha límite de la primera cuota') + '</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(primera) + '"></div>' +
-      '<fieldset class="campo-grupo fechas-cuotas"><legend class="lbl">Fechas de las cuotas</legend>' +
-        '<p class="ayuda-campo">Se llenan solas según la primera fecha y cada cuánto. Puedes cambiar cualquier fecha y marcar las que ' + (prestamo ? 'ya te pagó' : 'ya pagaste') + '.</p>' +
+      '<fieldset class="campo-grupo fechas-cuotas"><legend class="lbl">Fechas y valores de las cuotas</legend>' +
+        '<p class="ayuda-campo">Se llenan solas según la primera fecha y cada cuánto. Puedes cambiar cualquier fecha o valor ("Igual" = el valor de cada cuota) y marcar las que ' + (prestamo ? 'ya te pagó' : 'ya pagaste') + '.</p>' +
         '<ol id="pl-filas" class="lista-cuotas editable">' + filasCuotas(filasIniciales, prestamo) + '</ol></fieldset>'
       : '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-n">Número de cuotas</label><input id="pl-n" name="cuotas" type="number" min="1" max="120" class="campo" required value="' + h(x ? x.cuotas : '') + '" placeholder="Ej.: 12"></div>' +
@@ -2193,7 +2232,9 @@
     return filas.map((r, i) => '<li class="' + (r.fija ? 'hecha' : '') + '"><span class="num-cuota">' + (i + 1) + '</span>' +
       '<label class="oculto" for="pl-f' + i + '">Fecha de la cuota ' + (i + 1) + '</label>' +
       '<input id="pl-f' + i + '" name="f' + i + '" type="date" class="campo" required value="' + h(r.fecha) + '"' + (r.fija ? ' readonly' : '') + '>' +
-      '<label class="check chico"><input type="checkbox" name="pg' + i + '"' + (r.pagada ? ' checked' : '') + (r.fija ? ' disabled' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + (prestamo ? 'Recibida' : 'Pagada') + '</label></li>').join('');
+      '<label class="oculto" for="pl-m' + i + '">Valor de la cuota ' + (i + 1) + '</label>' +
+      '<input id="pl-m' + i + '" name="m' + i + '" class="campo monto-cuota" inputmode="numeric" autocomplete="off" value="' + h(r.monto ? Number(r.monto).toLocaleString('es-CO').replace(/,/g, '.') : '') + '" placeholder="Igual"' + (r.fija ? ' readonly' : '') + '>' +
+      '<label class="check chico"><input type="checkbox" name="pg' + i + '"' + (r.pagada ? ' checked' : '') + (r.fija ? ' disabled' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span><span class="txt-check">' + (prestamo ? 'Recibida' : 'Pagada') + '</span></label></li>').join('');
   }
   // Vuelve a armar la lista de fechas cuando cambian el número de cuotas, la primera fecha o la frecuencia.
   // Conserva las cuotas ya pagadas y, con "Fechas a mi gusto", las fechas que ya escribiste.
@@ -2208,13 +2249,14 @@
       fecha: li.querySelector('input[type=date]').value,
       pagada: li.querySelector('input[type=checkbox]').checked,
       fija: li.classList.contains('hecha'),
+      monto: F.leerMonto(li.querySelector('.monto-cuota').value),
     }));
     const filas = [];
     for (let i = 0; i < n; i++) {
       const a = actuales[i];
       if (a && (a.fija || (frec === 'libre' && a.fecha && cambio !== 'primera'))) { filas.push(a); continue; }
       const base = frec === 'libre' ? (filas[i - 1] ? F.sumarMeses(filas[i - 1].fecha, 1) : primera) : (primera ? fechaCuota(primera, i, frec) : '');
-      filas.push({ fecha: i === 0 && primera ? primera : base, pagada: a ? a.pagada : false, fija: false });
+      filas.push({ fecha: i === 0 && primera ? primera : base, pagada: a ? a.pagada : false, fija: false, monto: a ? a.monto : 0 });
     }
     ol.innerHTML = filasCuotas(filas, f.elements.tipo.value === 'prestamo');
   }
@@ -2298,6 +2340,8 @@
     const espejo = !prestamo && comun.paraPersona && !existentes.length && !vinculo && fd.get('mismo') ? S.nuevoId() : '';
     if (espejo) comun.vinculo = espejo;
     const creadas = [];
+    // En los préstamos que hiciste cada cuota puede tener su propio valor (vacío = el valor de cada cuota).
+    const montoDe = (i) => (prestamo && F.leerMonto(fd.get('m' + (i - 1)))) || valor;
     for (let i = 1; i <= n; i++) {
       const previa = existentes.find((c) => c.cuota === i);
       const fecha = fechas[i - 1];
@@ -2308,11 +2352,11 @@
       const fila = calc && !yaPagada ? calc.filas[i - 1 - calc.pagadas] : null;
       S.upsert('pago', Object.assign({}, previa || {}, comun, {
         id: previa ? previa.id : id + '-' + i, cuota: i, concepto, fecha, dia,
-        monto: fila ? fila.capital + fila.interes + fila.fianza : valor,
+        monto: fila ? fila.capital + fila.interes + fila.fianza : montoDe(i),
         capital: fila ? fila.capital : 0, interes: fila ? fila.interes : 0, fianzaCuota: fila ? fila.fianza : 0,
         pagado: yaPagada, pagadoEl: yaPagada ? fecha : '',
       }));
-      creadas.push({ i, fecha, dia, monto: fila ? fila.capital + fila.interes + fila.fianza : valor, pagado: yaPagada });
+      creadas.push({ i, fecha, dia, monto: fila ? fila.capital + fila.interes + fila.fianza : montoDe(i), pagado: yaPagada });
     }
     if (espejo) {
       crearEspejo(id, espejo, creadas);
@@ -3083,6 +3127,11 @@
       case 'filtro': ui.laboralFiltro = valor; render(); break;
       case 'buscar': ui.buscando = !ui.buscando; if (!ui.buscando) ui.busqueda = ''; render(); if (ui.buscando) { const b = document.getElementById('buscar'); if (b) b.focus(); } break;
       case 'filtro-cat': ui.pagosCat = valor || ''; render(); break;
+      case 'desmarcar-cuota': {
+        const c = todos().find((x) => x.id === id);
+        if (c && c.pagado) { S.upsert('pago', Object.assign({}, c, { pagado: false, pagadoEl: '' })); toast('Desmarcada la cuota ' + c.cuota, { texto: 'Deshacer', fn: () => S.upsert('pago', c) }); }
+        break;
+      }
       case 'repone-igual': if (crearEspejo(id)) toast('Listo: te paga lo mismo, en las mismas fechas'); break;
       case 'persona-por': ui.personaPor = valor; render(); break;
       case 'compartir-persona': compartirPersona(valor, el); break;

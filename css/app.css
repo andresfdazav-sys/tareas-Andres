@@ -804,3 +804,27 @@ body.con-aviso-red .pagina { padding-top: calc(52px + env(safe-area-inset-top));
 .bloque > button.enlace { background: none; border: 0; padding: 2px 0; color: var(--primario); font-weight: 600; font-size: 14px; text-align: left; cursor: pointer; }
 .par-otros { display: flex; flex-direction: column; gap: 6px; }
 .repone { background: var(--superficie); border: 1px dashed var(--borde-campo); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+
+/* Para otros: crédito + lo que la persona repone, en una tarjeta con dos listas */
+.credito-otro { background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.cab-credito strong { display: block; font-size: 15px; }
+.saldos { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--suave); margin-top: 4px; }
+.saldos b { color: var(--texto); }
+.alerta-plata { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--pronto-fondo); color: var(--pronto-texto); font-size: 13.5px; font-weight: 600; }
+.lados { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 720px) { .lados { grid-template-columns: 1fr 1fr; } }
+.lado { border: 1px solid var(--borde); border-radius: 12px; padding: 8px 10px; }
+.cab-lado { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 2px 0 6px; text-align: left; color: var(--texto); font: inherit; font-size: 14px; cursor: pointer; }
+.cab-lado strong { font-weight: 700; }
+.cab-lado .meta { display: block; font-size: 12px; color: var(--suave); }
+.cuotas-dobles { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.cuotas-dobles li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--borde); }
+.cuotas-dobles li.hecha { opacity: .75; }
+.cuotas-dobles .meta { display: block; font-size: 12px; color: var(--suave); }
+.lado .listo { font-size: 12.5px; color: var(--ok); margin: 6px 0 0; }
+.marca { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 6px 10px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; min-width: 74px; justify-content: center; flex-shrink: 0; }
+.marca.no { background: var(--superficie); border: 1px solid var(--borde-campo); color: var(--texto-2); }
+.marca.si { background: var(--ok-fondo); border: 1px solid transparent; color: var(--ok); }
+.credito-otro .terminadas { margin-top: 4px; }
+.lista-cuotas.editable .campo.monto-cuota { flex: 0 0 96px; }
+@media (max-width: 480px) { .lista-cuotas.editable .txt-check { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .lista-cuotas.editable .campo.monto-cuota { flex-basis: 92px; } }
