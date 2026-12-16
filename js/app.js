@@ -1330,17 +1330,31 @@
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
       '<p class="resumen-pie">' + (x.l.some((c) => c.interes && !c.pagado) ? 'Intereses por pagar ' + F.dinero(x.l.filter((c) => !c.pagado).reduce((s2, c) => s2 + Number(c.interes || 0), 0)) + ' · ' + (p0Tasa(x) ? String(p0Tasa(x)).replace('.', ',') + ' % E.A. · ' : '') : '') + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · última cuota ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : (prestamo ? 'Te pagó todo' : 'Terminaste de pagarla')) + '</p></section>' +
       (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + difPlan(x) + cajaVinculo(x) + datosCompra(x) + resumenCredito(x) +
-      '<ol class="lista-cuotas">' + l.map((c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
+      listaCuotasPlan(l, (c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
         '<span class="num-cuota">' + c.cuota + '</span>' +
         '<span class="crece"><strong>' + F.dinero(c.monto) + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
-        (c.pagado ? '<span class="ok-circulo">' + icono('check', 14, 2.6) + '</span>' : botonPagado(c)) + '</li>').join('') +
-        (x.rodante ? x.proyeccion.slice(1).map((q) => '<li class="futura"><span class="num-cuota">' + q.cuota + '</span><span class="crece"><strong>' + F.dinero(q.monto) + '</strong>' +
-          (q.interes ? '<span class="meta">Capital ' + F.dinero(q.capital) + ' · interés ' + F.dinero(q.interes) + ' (calculado)</span>' : '') + '<span class="meta">' + F.corta(q.fecha) + ' ' + q.fecha.slice(0, 4) + '</span></span></li>').join('') : '') + '</ol>' +
+        (c.pagado ? '<span class="ok-circulo">' + icono('check', 14, 2.6) + '</span>' : botonPagado(c)) + '</li>') +
+        (x.rodante ? '<ol class="lista-cuotas">' + x.proyeccion.slice(1).map((q) => '<li class="futura"><span class="num-cuota">' + q.cuota + '</span><span class="crece"><strong>' + F.dinero(q.monto) + '</strong>' +
+          (q.interes ? '<span class="meta">Capital ' + F.dinero(q.capital) + ' · interés ' + F.dinero(q.interes) + ' (calculado)</span>' : '') + '<span class="meta">' + F.corta(q.fecha) + ' ' + q.fecha.slice(0, 4) + '</span></span></li>').join('') + '</ol>' : '') +
       (x.rodante ? '<p class="ayuda-campo">Esta compra viene del extracto. Al subir el del mes siguiente, la cuota y el saldo se ponen al día con lo que diga el banco.</p>' : '') +
       '<div class="pie-form"><button type="button" class="btn peligro" data-accion="borrar-plan" data-id="' + h(id) + '">Eliminar ' + (prestamo || deuda ? 'préstamo' : 'compra') + '</button></div>' +
       '</div>';
   }
 
+  // Lista de cuotas del crédito. Con muchas cuotas se ve solo lo vencido y lo del mes (o el siguiente
+  // si el mes se acaba); lo que viene después y lo ya pagado quedan plegados.
+  function listaCuotasPlan(l, fila) {
+    if (l.length <= 6) return '<ol class="lista-cuotas">' + l.map(fila).join('') + '</ol>';
+    const pend = l.filter((c) => !c.pagado).sort(porFecha('fecha'));
+    const fin = finVentana(pend);
+    const ya = pend.filter((c) => String(c.fecha) <= fin);
+    const vista = ya.length ? ya : pend.slice(0, 1);
+    const luego = pend.filter((c) => !vista.includes(c));
+    const hechas = l.filter((c) => c.pagado);
+    return (vista.length ? '<ol class="lista-cuotas">' + vista.map(fila).join('') + '</ol>' : '') +
+      (luego.length ? '<details class="mini"><summary>Más adelante · ' + luego.length + (luego.length === 1 ? ' cuota' : ' cuotas') + ' · ' + F.dinero(sumaMontos(luego)) + '</summary><ol class="lista-cuotas">' + luego.map(fila).join('') + '</ol></details>' : '') +
+      (hechas.length ? '<details class="mini"><summary>' + (l[0].tipo === 'cobro' ? 'Recibidas' : 'Pagadas') + ' · ' + hechas.length + ' de ' + l.length + '</summary><ol class="lista-cuotas">' + hechas.map(fila).join('') + '</ol></details>' : '');
+  }
   // Diferencia entre el valor total y lo que suman las cuotas (intereses o costos).
   function difPlan(x) {
     const total = Number(x.l[0].planTotal) || 0;
@@ -1457,8 +1471,11 @@
     return l.sort((a, b) => a.localeCompare(b, 'es'));
   }
   // Compras a cuotas de la tarjeta y, si la entidad tiene un cupo anotado (p. ej. Addi), los préstamos que debes con ella.
-  const comprasDeTarjeta = (nombre) => planes('compra').filter((x) => mismaTj(x.contraparte, nombre))
-    .concat(tjDe(nombre) ? planes('deuda').filter((x) => mismaTj(x.contraparte, nombre)) : []);
+  // El cupo que descuenta una compra o crédito: el que se eligió al anotarlo (campo `cupo`, vacío = ninguno);
+  // si no se eligió, el de la entidad con el mismo nombre.
+  const cupoDe = (p) => (p.cupo != null ? p.cupo : p.contraparte) || '';
+  const comprasDeTarjeta = (nombre) => planes('compra').filter((x) => mismaTj(cupoDe(x.l[0]), nombre))
+    .concat(planes('deuda').filter((x) => (x.l[0].cupo != null || tjDe(nombre)) && mismaTj(cupoDe(x.l[0]), nombre)));
   // Lo que una compra ocupa del cupo: el capital pendiente si tiene intereses; si no, lo que falta de las cuotas.
   function usadoCompra(x) {
     const f = Number(x.l[0].tasaEA) ? finanzasPlan(x) : null;
@@ -2099,7 +2116,7 @@
     mostrarLote();
   }
   function tarjetasUsadas() {
-    return Array.from(new Set(pagos().filter((p) => p.plan && p.contraparte && tipoPlan(p) === 'compra').map((p) => p.contraparte))).sort((a, b) => a.localeCompare(b, 'es'));
+    return Array.from(new Set(pagos().filter((p) => p.plan && tipoPlan(p) === 'compra').map(cupoDe).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
   }
   function acreedoresUsados() {
     return Array.from(new Set(pagos().filter((p) => p.planTipo === 'deuda').map((p) => p.contraparte).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -2154,6 +2171,15 @@
             '<p class="ayuda-campo">Si te paga distinto, quítalo y al guardar anotas sus cuotas y fechas.</p>') + '</details>' +
           (paraOtro ? '<input type="hidden" name="soloPara" value="1">' : '')) +
       '<datalist id="pl-lista">' + lista.map((t) => '<option value="' + h(t) + '">').join('') + '</datalist>' +
+      (prestamo || !nombresTarjetas().length ? '' : (() => {
+        const tjs = nombresTarjetas();
+        const de = (n) => tjs.find((t) => mismaTj(t, n)) || '';
+        // Si no se había elegido, el que ya usaba: compras por el nombre de la tarjeta; préstamos si la entidad tiene cupo.
+        const actual = x ? (p0.cupo != null ? p0.cupo : (x.tipo === 'compra' || tjDe(p0.contraparte) ? de(p0.contraparte) : '')) : de(tjPre);
+        return '<div class="campo-grupo"><label class="lbl" for="pl-cupo">¿Descuenta de un cupo o tarjeta?</label><select id="pl-cupo" name="cupo" class="campo select"' + (x ? ' data-tocado="1"' : '') + '>' +
+          '<option value="">No, de ningún cupo</option>' + tjs.map((n) => { const t = tjDe(n) || {}; return '<option value="' + h(n) + '"' + (mismaTj(n, actual) ? ' selected' : '') + '>' + h(n) + (Number(t.cupo) ? ' · cupo ' + F.dinero(t.cupo) : '') + '</option>'; }).join('') +
+          '</select><p class="ayuda-campo">Lo que debas de esta compra se descuenta del cupo disponible y entra en su pago mínimo.</p></div>';
+      })()) +
       '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : 'Valor total <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-cuota">Valor de cada cuota</label><input id="pl-cuota" name="valorCuota" class="campo destacado" required inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(valorCuota)) + '" placeholder="$ 0"' + (x && valorCuota && !(Number(p0.planTotal) && x.cuotas && Math.round(Number(p0.planTotal) / x.cuotas) === Number(valorCuota)) ? ' data-manual="1"' : '') + '></div>' +
@@ -2394,6 +2420,7 @@
     if (prestamo) comun.tipo = 'cobro';
     // Al pasar de préstamo a compra (o al revés) se cambia en todas las cuotas.
     if (!prestamo) { comun.planTipo = deuda ? 'deuda' : ''; comun.paraPersona = String(fd.get('paraPersona') || '').trim(); }
+    if (!prestamo && f.elements.cupo) comun.cupo = String(fd.get('cupo') || '');
     if (fd.get('soloPara') && !comun.paraPersona) { err.textContent = 'Escribe para quién es.'; f.paraPersona.focus(); return false; }
     const vinculo = fd.get('vinculo') || '';
     if (vinculo) comun.vinculo = vinculo;
@@ -3272,6 +3299,12 @@
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
     }
     if (t.id === 'pd-extra') S.guardarCfg({ planDeudas: Object.assign(cfgDeudas(), { extra: F.leerMonto(t.value) }) });
+    if (t.id === 'pl-quien') {
+      const sel = document.getElementById('pl-cupo');
+      const tj = nombresTarjetas().find((n) => mismaTj(n, t.value));
+      if (sel && !sel.dataset.tocado) sel.value = tj || '';
+    }
+    if (t.id === 'pl-cupo') t.dataset.tocado = '1';
     if (t.id === 'pl-cuota') { if (F.leerMonto(t.value)) t.dataset.manual = '1'; else delete t.dataset.manual; }
     if (t.closest && t.closest('#form-plan')) { cuotaAutomatica(); mostrarCalculoIntereses(); mostrarDiferenciaCuotas(); }
     if (t.closest && t.closest('#form-lote')) mostrarLote();

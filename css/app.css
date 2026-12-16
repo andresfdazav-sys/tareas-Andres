@@ -869,3 +869,5 @@ details.mini[open] > summary::before { content: "▾"; }
 .dif-cuotas { margin-top: -4px; }
 /* Filtros (categorías, estados): bajan a otra línea en vez de salirse de la pantalla. */
 .filtros, .caja-gr .filtros { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
+.lista-cuotas.editable { max-height: 420px; overflow-y: auto; }
+.lista-cuotas + details.mini, details.mini + details.mini { margin-top: 2px; }
