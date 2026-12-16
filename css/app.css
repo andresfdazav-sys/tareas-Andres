@@ -828,3 +828,40 @@ body.con-aviso-red .pagina { padding-top: calc(52px + env(safe-area-inset-top));
 .credito-otro .terminadas { margin-top: 4px; }
 .lista-cuotas.editable .campo.monto-cuota { flex: 0 0 96px; }
 @media (max-width: 480px) { .lista-cuotas.editable .txt-check { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .lista-cuotas.editable .campo.monto-cuota { flex-basis: 92px; } }
+
+/* Listas cortas de cuotas, página de persona y mensaje para compartir */
+.cuotas-dobles .crece { min-width: 0; }
+.cuotas-dobles strong { overflow-wrap: anywhere; }
+.lado .nada { font-size: 12.5px; color: var(--suave); margin: 6px 0 2px; }
+.plegables { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+details.mini > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--primario); padding: 6px 0; list-style: none; display: flex; align-items: center; gap: 4px; }
+details.mini > summary::-webkit-details-marker { display: none; }
+details.mini > summary::before { content: "▸"; font-size: 11px; }
+details.mini[open] > summary::before { content: "▾"; }
+.enlace-persona { display: inline-flex; align-items: center; gap: 6px; color: var(--primario); font-weight: 600; font-size: 14px; text-decoration: none; padding: 4px 0; }
+.hero-persona { display: flex; gap: 14px; align-items: center; background: var(--superficie); border: 1px solid var(--borde); border-radius: 18px; padding: 16px; }
+.hero-persona .avatar { flex: 0 0 52px; height: 52px; border-radius: 50%; background: var(--primario-claro); color: var(--primario); font-weight: 700; font-size: 22px; display: grid; place-items: center; }
+.hero-persona p { margin: 0; font-size: 12.5px; color: var(--suave); }
+.hero-persona strong { display: block; font-size: 26px; font-weight: 700; color: var(--ok); margin: 2px 0 8px; }
+.hero-persona .barra-progreso { margin-bottom: 6px; }
+.tarjeta-lista { background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 0 12px; }
+.tarjeta-lista li:first-child { border-top: 0; }
+.monto-fila { font-weight: 700; white-space: nowrap; }
+.compartir { display: flex; flex-direction: column; gap: 10px; }
+.compartir .burbuja { background: #DCF8C6; color: #111B21; border-radius: 14px 14px 14px 4px; padding: 12px 14px; font-size: 14px; line-height: 1.45; box-shadow: 0 1px 1px rgba(0,0,0,.08); overflow-wrap: anywhere; }
+[data-tema="oscuro"] .compartir .burbuja { background: #005C4B; color: #E9EDEF; }
+.compartir .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+@media (max-width: 400px) {
+  .cuotas-dobles li { flex-wrap: wrap; }
+  .cuotas-dobles li .crece { flex: 1 1 140px; }
+  .saldos { gap: 2px 10px; }
+  .hero-persona strong { font-size: 22px; }
+}
+@media (max-width: 360px) {
+  .cab-fila { gap: 6px; }
+  .cab-fila h1 { font-size: 24px; }
+  .mes-nav { gap: 0; font-size: 14px; }
+  .mes-nav .btn-icono { width: 32px; min-width: 32px; }
+}
+.hero-persona .barra-progreso { background: var(--borde); height: 8px; border-radius: 4px; overflow: hidden; }
+.hero-persona .barra-progreso > div { background: var(--ok); height: 100%; border-radius: 4px; }
