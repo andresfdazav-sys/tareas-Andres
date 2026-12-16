@@ -871,3 +871,10 @@ details.mini[open] > summary::before { content: "▾"; }
 .filtros, .caja-gr .filtros { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
 .lista-cuotas.editable { max-height: 420px; overflow-y: auto; }
 .lista-cuotas + details.mini, details.mini + details.mini { margin-top: 2px; }
+/* Pegar créditos */
+textarea.campo.area { min-height: 140px; font-family: inherit; font-size: 14px; resize: vertical; width: 100%; box-sizing: border-box; }
+.cr-vista { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.cr-item { border: 1px solid var(--borde, #e3e6ef); border-radius: 12px; padding: 10px 12px; min-width: 0; overflow-wrap: anywhere; }
+.cr-item.malo { border-color: #E5484D; background: rgba(229,72,77,.06); }
+.cr-item.repetido { opacity: .6; }
+.cr-item .meta { overflow-wrap: anywhere; }

@@ -976,7 +976,7 @@
       '<header class="cab-form"><a href="#/pagos" class="enlace" data-atras>Volver</a><h1>Mis deudas y tarjetas</h1><span class="relleno"></span></header>' +
       '<div class="totales"><div><p>Debes (tuyo)</p><strong class="t-urgente">' + F.dinero(tuyo) + '</strong></div>' +
       '<div><p>A tu nombre para otros</p><strong>' + F.dinero(deOtros) + '</strong></div></div>' +
-      '<div class="acciones-deudas"><a class="btn" href="#/plan/nuevo/compra">+ Compra o préstamo</a><a class="btn secundario" href="#/tarjeta/nueva">+ Cupo o tarjeta</a></div>' +
+      '<div class="acciones-deudas"><a class="btn" href="#/plan/nuevo/compra">+ Compra o préstamo</a><a class="btn secundario" href="#/tarjeta/nueva">+ Cupo o tarjeta</a><a class="btn secundario" href="#/creditos/pegar">Pegar créditos</a></div>' +
       (ents.length ? ents.map(bloqueEntidad).join('') : vacio('No tienes deudas a cuotas. Agrega tus compras con tarjeta, tus créditos de Addi o los préstamos del banco.')) +
       (deudaActiva ? '<a class="vinculo" href="#/salir-deudas"><span class="crece"><strong>Plan para salir de los préstamos</strong><br><span class="meta">Qué préstamo abonar primero y cuándo quedas libre</span></span>' + icono('der', 18) + '</a>' : '') +
       (escritorio.matches ? '' : fab('#/plan/nuevo/compra', 'Nueva compra o préstamo a cuotas')) + '</div>';
@@ -989,9 +989,119 @@
       '<div class="bloque">' +
       op('#/pago/nuevo', 'Un pago mío', 'Arriendo, servicios, plataformas, mercado. Puede repetirse cada mes.') +
       op('#/plan/nuevo/compra', 'Una compra o crédito mío a cuotas', 'Con Addi, tarjeta, banco o Nequi. Lo pagas tú.') +
+      op('#/creditos/pegar', 'Pegar créditos de una entidad', 'Copia la tabla de créditos del portal (libranza, fondo, banco) y se crean todos de una vez.') +
       op('#/plan/nuevo/otro', 'Un crédito o compra para otra persona', 'Está a tu nombre, tú pagas a la entidad y la persona te va pagando.') +
       op('#/plan/nuevo/prestamo', 'Le presté plata a alguien', 'De tu plata, y te paga en cuotas con las fechas que acuerden.') +
       '</div></div>';
+  }
+  // ---------- Pegar créditos de una entidad (libranza, portal del fondo, banco) ----------
+  // Cada línea es un crédito, como se copia de la tabla del portal: obligación, descripción, fecha del préstamo,
+  // valor inicial, saldo para cancelar, valor para ponerse al día (opcional), fecha de vencimiento, valor de la
+  // próxima cuota, "cuotas pendientes de total", periodicidad y tasa. El orden de los valores es el de la tabla.
+  const MES_TXT = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12, jan: 1, apr: 4, aug: 8, dec: 12 };
+  function leerCreditoLinea(linea) {
+    let t = ' ' + String(linea || '').replace(/\t/g, ' ').replace(/\s+/g, ' ') + ' ';
+    if (!t.trim()) return null;
+    const fechas = [];
+    t = t.replace(/\b([A-Za-zÁÉÍÓÚáéíóú]{3})[a-zé]*\.?\s+(\d{1,2})\s+de\s+(\d{4})\b/g, (m, mes, d, a) => {
+      const n = MES_TXT[mes.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')];
+      if (n) fechas.push(a + '-' + String(n).padStart(2, '0') + '-' + String(d).padStart(2, '0'));
+      return ' ';
+    });
+    t = t.replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g, (m, d, mes, a) => { fechas.push(a + '-' + mes.padStart(2, '0') + '-' + d.padStart(2, '0')); return ' '; });
+    let obligacion = '';
+    t = t.replace(/\b(\d{1,3}\s?-\s?\d{5,})\b/, (m) => { obligacion = m.replace(/\s/g, ''); return ' '; });
+    let pend = 0, total = 0;
+    t = t.replace(/\b(\d{1,3})\s+de\s+(\d{1,3})\b/, (m, a, b) => { pend = Number(a); total = Number(b); return ' '; });
+    const frecM = t.match(/\b(quincenal|mensual)\b/i);
+    const frecuencia = frecM && /quincenal/i.test(frecM[1]) ? 'quincenas' : 'mensual';
+    if (frecM) t = t.replace(frecM[0], ' ');
+    // Tasa: el último número pequeño con decimales (14.4 o 14,4) o el último número menor que 100.
+    const montos = [];
+    let tasa = 0;
+    const toks = t.match(/\$?\s?\d[\d.,]*/g) || [];
+    toks.forEach((tok) => {
+      const limpio = tok.replace(/[$\s]/g, '');
+      if (/^\d{1,3}([.,]\d{3})+([.,]\d{2})?$/.test(limpio) || /^\d{4,}$/.test(limpio)) montos.push(Math.round(Number(limpio.replace(/[.,]\d{2}$/, '').replace(/[.,]/g, ''))));
+      else if (/^\d{1,2}([.,]\d{1,3})?$/.test(limpio)) tasa = Number(limpio.replace(',', '.'));
+      else if (/^0$/.test(limpio)) montos.push(0);
+    });
+    const desc = t.replace(/\$?\s?\d[\d.,]*/g, ' ').replace(/[|;]/g, ' ').replace(/\s+/g, ' ').trim();
+    const m = montos;
+    // inicial, saldo, al día, cuota (si hay 4) o inicial, saldo, cuota (si hay 3)
+    const r = m.length >= 4 ? { inicial: m[0], saldo: m[1], alDia: m[2], cuota: m[3] } : m.length === 3 ? { inicial: m[0], saldo: m[1], alDia: 0, cuota: m[2] } : null;
+    if (!r || !r.cuota || !pend) return { error: 'No entendí esta línea: falta el valor de la cuota o "cuotas pendientes de total".', linea: String(linea).trim() };
+    const nombre = desc ? desc.toLowerCase().replace(/(^|\s|-)\S/g, (x) => x.toUpperCase()).replace(/\s*-\s*/g, ' - ') : 'Crédito';
+    return Object.assign(r, {
+      obligacion, nombre, fechaPrestamo: fechas[0] || '', proxima: fechas[1] || fechas[0] || '', pend, total: Math.max(total, pend), frecuencia, tasa,
+    });
+  }
+  function leerCreditos(texto) {
+    return String(texto || '').split(/\r?\n/).filter((l) => l.trim() && !/total obligaciones|obligaci[oó]n\s+descripci/i.test(l)).map(leerCreditoLinea).filter(Boolean);
+  }
+  const yaExisteObligacion = (o) => !!o && pagos().some((p) => p.obligacion === o);
+  function vistaPegarCreditos() {
+    const ent = ui.credEntidad || '';
+    return '<div class="pagina form">' + cabForm('Pegar créditos', '#/deudas') +
+      '<form id="form-creditos" class="formulario" novalidate>' +
+      '<p class="ayuda">Copia la tabla de créditos del portal de tu entidad (libranza, fondo, banco) y pégala aquí. Cada fila es un crédito. Se crean como préstamos que debes, con sus cuotas pendientes y fechas.</p>' +
+      '<div class="campo-grupo"><label class="lbl" for="cr-entidad">Entidad</label><input id="cr-entidad" name="entidad" class="campo" required maxlength="60" list="cr-lista" value="' + h(ent) + '" placeholder="Ej.: Colsubsidio">' +
+        '<datalist id="cr-lista">' + acreedoresUsados().map((t) => '<option value="' + h(t) + '">').join('') + '</datalist></div>' +
+      '<div class="campo-grupo"><label class="lbl" for="cr-texto">Créditos</label><textarea id="cr-texto" name="texto" class="campo area" rows="6" placeholder="10-251075306  CREDITO LIBRE INVERSION  Sep 25 de 2025  8,500,000  4,083,367  1,000,000  Dic 31 de 2026  120,183  22 de 52  Quincenal  14.4">' + h(ui.credTexto || '') + '</textarea></div>' +
+      interruptor('cr-aldia', 'alDia', true, 'Anotar lo que debo para ponerme al día', 'Si la tabla trae "valor para colocarse al día", se crea un pago pendiente para hoy con ese valor.') +
+      '<div id="cr-vista" class="cr-vista" role="status"></div>' +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form"><button type="submit" class="btn grande" id="cr-guardar">Guardar créditos</button></div>' +
+      '</form></div>';
+  }
+  function mostrarCreditos() {
+    const f = document.getElementById('form-creditos');
+    const out = document.getElementById('cr-vista');
+    if (!f || !out) return;
+    ui.credTexto = f.elements.texto.value; ui.credEntidad = f.elements.entidad.value;
+    const l = leerCreditos(f.elements.texto.value);
+    const buenos = l.filter((c) => !c.error && !yaExisteObligacion(c.obligacion));
+    out.innerHTML = l.map((c) => c.error
+      ? '<div class="cr-item malo"><p>' + h(c.error) + '</p><p class="meta">' + h(c.linea) + '</p></div>'
+      : '<div class="cr-item' + (yaExisteObligacion(c.obligacion) ? ' repetido' : '') + '"><div class="fila-cat-cab"><strong class="crece">' + h(c.nombre) + '</strong><strong>' + F.dinero(c.cuota) + '</strong></div>' +
+        '<p class="meta">' + [c.obligacion ? 'Obligación ' + c.obligacion : '', c.pend + ' de ' + c.total + ' cuotas pendientes', c.frecuencia === 'quincenas' ? 'quincenal' : 'mensual',
+          c.proxima ? 'próxima ' + F.corta(c.proxima) + ' ' + c.proxima.slice(0, 4) : 'sin fecha', 'saldo ' + F.dinero(c.saldo), c.tasa ? 'tasa ' + String(c.tasa).replace('.', ',') + ' %' : ''].filter(Boolean).join(' · ') + '</p>' +
+        (c.alDia ? '<p class="meta t-pronto">Para ponerte al día: ' + F.dinero(c.alDia) + '</p>' : '') +
+        (yaExisteObligacion(c.obligacion) ? '<p class="meta">Ya está en la app: no se duplica.</p>' : '') + '</div>').join('') +
+      (l.length ? '' : '');
+    const btn = document.getElementById('cr-guardar');
+    if (btn) btn.textContent = buenos.length ? 'Guardar ' + buenos.length + (buenos.length === 1 ? ' crédito' : ' créditos') : 'Guardar créditos';
+  }
+  function guardarCreditos(f, fd, err) {
+    const entidad = String(fd.get('entidad') || '').trim();
+    if (!entidad) { err.textContent = 'Escribe la entidad.'; f.entidad.focus(); return; }
+    const l = leerCreditos(fd.get('texto')).filter((c) => !c.error && !yaExisteObligacion(c.obligacion));
+    if (!l.length) { err.textContent = 'No hay créditos nuevos para guardar. Revisa que cada fila tenga el valor de la cuota y "cuotas pendientes de total".'; return; }
+    const cat = categorias().includes('Deudas') ? 'Deudas' : 'Otros';
+    const hoy = F.hoyIso();
+    l.forEach((c) => {
+      const id = S.nuevoId();
+      const pagadas = c.total - c.pend;
+      const proxima = c.proxima && c.proxima >= c.fechaPrestamo ? c.proxima : hoy;
+      const nombre = c.nombre + (c.obligacion ? ' ·' + c.obligacion.slice(-4) : '');
+      const nota = ['Obligación ' + (c.obligacion || '—'), 'saldo para cancelar ' + F.dinero(c.saldo) + ' (' + F.corta(hoy) + ' ' + hoy.slice(0, 4) + ')', c.tasa ? 'tasa ' + String(c.tasa).replace('.', ',') + ' %' : ''].filter(Boolean).join(' · ');
+      for (let i = 1; i <= c.total; i++) {
+        const fecha = c.frecuencia === 'quincenas' ? quincenaMas(proxima, i - 1 - pagadas) : F.sumarMeses(proxima, i - 1 - pagadas, F.aFecha(proxima).getDate());
+        const pagada = i <= pagadas;
+        S.upsert('pago', {
+          id: id + '-' + i, plan: id, planNombre: nombre, contraparte: entidad, planTipo: 'deuda', cuota: i, cuotas: c.total, planTotal: c.inicial || 0,
+          planFrecuencia: c.frecuencia, planNota: nota, obligacion: c.obligacion || '', categoria: cat, avisos: '3,1,0', recurrente: false,
+          concepto: 'Préstamo de ' + entidad + ' (' + nombre + ') · cuota ' + i + ' de ' + c.total, fecha, dia: F.aFecha(fecha).getDate(), monto: c.cuota,
+          pagado: pagada, pagadoEl: pagada ? fecha : '',
+        });
+      }
+      if (fd.get('alDia') && c.alDia > 0) {
+        S.upsert('pago', { id: S.nuevoId(), concepto: entidad + ' · ponerme al día (' + nombre + ')', monto: c.alDia, fecha: hoy, categoria: cat, pagado: false, recurrente: false, avisos: '3,1,0' });
+      }
+    });
+    ui.credTexto = '';
+    volverTras('#/deudas');
+    toast(l.length + (l.length === 1 ? ' crédito guardado' : ' créditos guardados') + ' de ' + entidad);
   }
   // ---------- Personas: lo que te deben ----------
   const clavePersona = (n) => String(n || '').trim().toLowerCase();
@@ -2198,7 +2308,11 @@
         '<div class="campo-grupo"><label class="lbl" for="pl-n">Número de cuotas</label><input id="pl-n" name="cuotas" type="number" min="1" max="120" class="campo" required value="' + h(x ? x.cuotas : '') + '" placeholder="Ej.: 12"></div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-pagadas">Cuotas ya pagadas</label><input id="pl-pagadas" name="pagadas" type="number" min="0" max="120" class="campo" value="' + (x ? x.pagadas : 0) + '"' + (x ? ' readonly aria-describedby="pl-pagadas-ayuda"' : '') + '>' + (x ? '<p class="ayuda-campo" id="pl-pagadas-ayuda">Se marcan en la lista de cuotas</p>' : '') + '</div>' +
       '</div>' +
-      '<div class="campo-grupo"><label class="lbl" for="pl-fecha">Fecha límite de la próxima cuota por pagar</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(proximaPend) + '"><p class="ayuda-campo">Las demás cuotas van el mismo día de cada mes.</p></div>') +
+      '<div class="dos">' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-fecha">Fecha límite de la próxima cuota</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(proximaPend) + '"></div>' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-frec">Cada cuánto</label><select id="pl-frec" name="frecuencia" class="campo select">' +
+          [['mensual', 'Cada mes'], ['quincenas', 'Cada quincena (15 y fin de mes)']].map(([v, t]) => '<option value="' + v + '"' + (v === (frec === 'quincenas' ? 'quincenas' : 'mensual') ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
+      '</div>') +
       (prestamo ? '' : '<details class="intereses"' + (p0.tasaEA ? ' open' : '') + '><summary>Intereses <span class="suave">(opcional)</span></summary>' +
         '<p class="ayuda-campo">Con el saldo y la tasa, la app calcula cuántas cuotas te faltan o el valor de la cuota, y separa capital, interés y fianza.</p>' +
         '<div class="dos">' +
@@ -2308,9 +2422,19 @@
         : dif > 0 ? ' · <span class="t-pronto">' + F.dinero(dif) + ' más que el valor total</span> (intereses o costos).'
           : ' · <span class="t-urgente">faltan ' + F.dinero(-dif) + '</span> para el valor total.');
   }
-  const FRECUENCIAS = [['mensual', 'Cada mes'], ['quincenal', 'Cada 15 días'], ['semanal', 'Cada semana'], ['libre', 'Fechas a mi gusto']];
+  const FRECUENCIAS = [['mensual', 'Cada mes'], ['quincenas', 'Cada quincena (15 y fin de mes)'], ['quincenal', 'Cada 15 días'], ['semanal', 'Cada semana'], ['libre', 'Fechas a mi gusto']];
   // Fecha de la cuota número i (desde 0) según la frecuencia.
+  // Quincenas de nómina: el 15 y el último día del mes.
+  function quincenaMas(iso, pasos) {
+    let d = F.aFecha(iso);
+    for (let k = 0; k < Math.abs(pasos); k++) {
+      if (pasos > 0) d = d.getDate() < 15 ? new Date(d.getFullYear(), d.getMonth(), 15) : d.getDate() < new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() ? new Date(d.getFullYear(), d.getMonth() + 1, 0) : new Date(d.getFullYear(), d.getMonth() + 1, 15);
+      else d = d.getDate() > 15 ? new Date(d.getFullYear(), d.getMonth(), 15) : new Date(d.getFullYear(), d.getMonth(), 0);
+    }
+    return F.iso(d);
+  }
   function fechaCuota(primera, i, frec) {
+    if (frec === 'quincenas') return quincenaMas(primera, i);
     if (frec === 'quincenal') return F.sumarDias(primera, 15 * i);
     if (frec === 'semanal') return F.sumarDias(primera, 7 * i);
     return F.sumarMeses(primera, i, F.aFecha(primera).getDate());
@@ -2401,14 +2525,15 @@
     // Solo en los préstamos que hiciste se eligen las fechas; compras y préstamos que debes van cada mes.
     const pagadasYa = existentes.length ? existentes.filter((c) => c.pagado).length : Math.max(0, Math.min(n, Math.floor(Number(fd.get('pagadas')) || 0)));
     // En compras y préstamos que debes, la fecha que se escribe es la de la próxima cuota por pagar.
-    for (let i = 0; i < n; i++) fechas.push((prestamo && fd.get('f' + i)) || (prestamo ? fechaCuota(primera, i, fd.get('frecuencia')) : F.sumarMeses(primera, i - pagadasYa, F.aFecha(primera).getDate())));
+    const frecForm = fd.get('frecuencia') || 'mensual';
+    for (let i = 0; i < n; i++) fechas.push((prestamo && fd.get('f' + i)) || (prestamo ? fechaCuota(primera, i, frecForm) : frecForm === 'quincenas' ? quincenaMas(primera, i - pagadasYa) : F.sumarMeses(primera, i - pagadasYa, F.aFecha(primera).getDate())));
     const desorden = fechas.findIndex((x, i) => i > 0 && x < fechas[i - 1]);
     if (desorden > 0) { err.textContent = 'La cuota ' + (desorden + 1) + ' tiene una fecha antes que la cuota ' + desorden + '.'; return false; }
     if (existentes.length && n < Math.max(0, ...existentes.filter((c) => c.pagado).map((c) => c.cuota))) {
       err.textContent = 'Ya hay cuotas pagadas por encima de ' + n + '.'; f.cuotas.focus(); return false;
     }
     const comun = {
-      planFrecuencia: (prestamo && fd.get('frecuencia')) || 'mensual',
+      planFrecuencia: fd.get('frecuencia') || 'mensual',
       plan: id, planNombre: nombre, contraparte, cuotas: n, planTotal: F.leerMonto(fd.get('total')) || 0,
       avisos: fd.getAll('aviso').join(','), recurrente: false,
       categoria: prestamo ? 'Préstamos' : String(fd.get('categoria') || 'Otros'),
@@ -3101,6 +3226,7 @@
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
     if (a === 'cuotas' || a === 'deudas') return { vista: 'cuotas', seccion: 'pagos' };
     if (a === 'me-deben') return { vista: 'me-deben', seccion: 'pagos' };
+    if (a === 'creditos' && b === 'pegar') return { vista: 'form-creditos', seccion: 'pagos' };
     if (a === 'agregar') return { vista: 'agregar', seccion: 'pagos' };
     if (a === 'para-otros') return { vista: 'para-otros', seccion: 'pagos' };
     if (a === 'persona') return { vista: 'persona', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
@@ -3151,6 +3277,7 @@
       case 'me-deben': html = vistaMeDeben(); break;
       case 'para-otros': html = vistaParaOtros(); break;
       case 'agregar': html = vistaAgregar(); break;
+      case 'form-creditos': html = vistaPegarCreditos(); break;
       case 'persona': html = vistaPersona(r.nombre); break;
       case 'graficas': html = vistaGraficas(); break;
       case 'plan-deudas': html = vistaPlanDeudas(); break;
@@ -3178,6 +3305,7 @@
     }
     actualizarMarco(r);
     activarKanban();
+    if (r.vista === 'form-creditos') mostrarCreditos();
     if (r.vista === 'form-plan') { cuotaAutomatica(); mostrarCalculoIntereses(); mostrarDiferenciaCuotas(); }
     if (r.vista === 'form-lote') mostrarLote();
     if (r.vista === 'form-tarea') pintarListas();
@@ -3308,6 +3436,7 @@
     if (t.id === 'pl-cuota') { if (F.leerMonto(t.value)) t.dataset.manual = '1'; else delete t.dataset.manual; }
     if (t.closest && t.closest('#form-plan')) { cuotaAutomatica(); mostrarCalculoIntereses(); mostrarDiferenciaCuotas(); }
     if (t.closest && t.closest('#form-lote')) mostrarLote();
+    if (t.closest && t.closest('#form-creditos')) mostrarCreditos();
     if (t.id === 'p-monto') {
       const n = F.leerMonto(t.value);
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
@@ -3446,6 +3575,8 @@
       guardarPlan(f, fd, err);
     } else if (formId === 'form-tarjeta') {
       guardarTarjeta(f, fd, err);
+    } else if (formId === 'form-creditos') {
+      guardarCreditos(f, fd, err);
     } else if (formId === 'form-lote') {
       guardarLote(f, fd, err);
     } else if (formId === 'form-minimo') {
