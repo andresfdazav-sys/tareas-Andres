@@ -1329,7 +1329,7 @@
       '<p class="resumen-total">' + F.dinero(x.total) + '</p>' +
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
       '<p class="resumen-pie">' + (x.l.some((c) => c.interes && !c.pagado) ? 'Intereses por pagar ' + F.dinero(x.l.filter((c) => !c.pagado).reduce((s2, c) => s2 + Number(c.interes || 0), 0)) + ' · ' + (p0Tasa(x) ? String(p0Tasa(x)).replace('.', ',') + ' % E.A. · ' : '') : '') + (x.falta > 0 ? (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta) + ' · última cuota ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : (prestamo ? 'Te pagó todo' : 'Terminaste de pagarla')) + '</p></section>' +
-      (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + cajaVinculo(x) + datosCompra(x) + resumenCredito(x) +
+      (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + difPlan(x) + cajaVinculo(x) + datosCompra(x) + resumenCredito(x) +
       '<ol class="lista-cuotas">' + l.map((c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
         '<span class="num-cuota">' + c.cuota + '</span>' +
         '<span class="crece"><strong>' + F.dinero(c.monto) + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
@@ -1341,6 +1341,15 @@
       '</div>';
   }
 
+  // Diferencia entre el valor total y lo que suman las cuotas (intereses o costos).
+  function difPlan(x) {
+    const total = Number(x.l[0].planTotal) || 0;
+    if (!total || x.rodante) return '';
+    const suma = sumaMontos(x.l);
+    const dif = suma - total;
+    if (Math.abs(dif) < x.l.length) return '';
+    return '<p class="ayuda dif-cuotas">Las cuotas suman ' + F.dinero(suma) + ': ' + (dif > 0 ? '<span class="t-pronto">' + F.dinero(dif) + ' más</span> que el valor de ' + F.dinero(total) + ' (intereses o costos).' : '<span class="t-urgente">' + F.dinero(-dif) + ' menos</span> que el valor de ' + F.dinero(total) + '.') + '</p>';
+  }
   // ---------- Plan para salir de deudas ----------
   // Solo los préstamos que debes (las tarjetas van aparte), y con js/deudas.js simula mes a mes
   // qué pasa si sigues igual o si abonas un extra a capital por avalancha o bola de nieve.
@@ -2147,8 +2156,9 @@
       '<datalist id="pl-lista">' + lista.map((t) => '<option value="' + h(t) + '">').join('') + '</datalist>' +
       '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-total">' + (prestamo ? '¿Cuánto prestaste?' : 'Valor total <span class="suave">(opcional)</span>') + '</label><input id="pl-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(p0.planTotal)) + '" placeholder="$ 0"></div>' +
-        '<div class="campo-grupo"><label class="lbl" for="pl-cuota">Valor de cada cuota</label><input id="pl-cuota" name="valorCuota" class="campo destacado" required inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(valorCuota)) + '" placeholder="$ 0"></div>' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-cuota">Valor de cada cuota</label><input id="pl-cuota" name="valorCuota" class="campo destacado" required inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(valorCuota)) + '" placeholder="$ 0"' + (x && valorCuota && !(Number(p0.planTotal) && x.cuotas && Math.round(Number(p0.planTotal) / x.cuotas) === Number(valorCuota)) ? ' data-manual="1"' : '') + '></div>' +
       '</div>' +
+      '<p class="ayuda-campo dif-cuotas" id="pl-dif" role="status"></p>' +
       (prestamo ?       '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-n">Número de cuotas</label><input id="pl-n" name="cuotas" type="number" min="1" max="120" class="campo" required value="' + h(x ? x.cuotas : '') + '" placeholder="Ej.: 12"></div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-frec">Cada cuánto</label><select id="pl-frec" name="frecuencia" class="campo select">' +
@@ -2247,6 +2257,31 @@
       '. Interés ' + (c.tasaMes * 100).toFixed(2).replace('.', ',') + ' % al mes. Pagarás ' + F.dinero(c.interesTotal) + ' de intereses' + (c.fianzaTotal ? ' y ' + F.dinero(c.fianzaTotal) + ' de fianza' : '') + '.';
   }
 
+  // El valor de la cuota sale solo del valor total ÷ número de cuotas, hasta que lo cambies a mano.
+  // Si lo cambias, se respeta y se muestra la diferencia con el valor total (intereses o costos).
+  function cuotaAutomatica() {
+    const f = document.getElementById('form-plan');
+    const c = document.getElementById('pl-cuota');
+    if (!f || !c || c.dataset.manual) return;
+    const total = F.leerMonto(f.elements.total.value), n = Math.floor(Number(f.elements.cuotas.value) || 0);
+    c.value = total && n > 0 ? Math.round(total / n).toLocaleString('es-CO').replace(/,/g, '.') : '';
+  }
+  function mostrarDiferenciaCuotas() {
+    const f = document.getElementById('form-plan');
+    const out = document.getElementById('pl-dif');
+    if (!f || !out) return;
+    const total = F.leerMonto(f.elements.total.value), n = Math.floor(Number(f.elements.cuotas.value) || 0);
+    const valor = F.leerMonto(f.elements.valorCuota.value);
+    if (!total || !n || !valor) { out.textContent = ''; return; }
+    // En lo que te repone una persona cada cuota puede tener su propio valor.
+    let suma = 0;
+    for (let i = 0; i < n; i++) suma += (f.elements['m' + i] && F.leerMonto(f.elements['m' + i].value)) || valor;
+    const dif = suma - total;
+    out.innerHTML = n + (n === 1 ? ' cuota' : ' cuotas') + ' suman <strong>' + F.dinero(suma) + '</strong>' +
+      (Math.abs(dif) < n ? ' · cuadra con el valor total.'
+        : dif > 0 ? ' · <span class="t-pronto">' + F.dinero(dif) + ' más que el valor total</span> (intereses o costos).'
+          : ' · <span class="t-urgente">faltan ' + F.dinero(-dif) + '</span> para el valor total.');
+  }
   const FRECUENCIAS = [['mensual', 'Cada mes'], ['quincenal', 'Cada 15 días'], ['semanal', 'Cada semana'], ['libre', 'Fechas a mi gusto']];
   // Fecha de la cuota número i (desde 0) según la frecuencia.
   function fechaCuota(primera, i, frec) {
@@ -3116,7 +3151,7 @@
     }
     actualizarMarco(r);
     activarKanban();
-    if (r.vista === 'form-plan') mostrarCalculoIntereses();
+    if (r.vista === 'form-plan') { cuotaAutomatica(); mostrarCalculoIntereses(); mostrarDiferenciaCuotas(); }
     if (r.vista === 'form-lote') mostrarLote();
     if (r.vista === 'form-tarea') pintarListas();
   }
@@ -3237,7 +3272,8 @@
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
     }
     if (t.id === 'pd-extra') S.guardarCfg({ planDeudas: Object.assign(cfgDeudas(), { extra: F.leerMonto(t.value) }) });
-    if (t.closest && t.closest('#form-plan')) mostrarCalculoIntereses();
+    if (t.id === 'pl-cuota') { if (F.leerMonto(t.value)) t.dataset.manual = '1'; else delete t.dataset.manual; }
+    if (t.closest && t.closest('#form-plan')) { cuotaAutomatica(); mostrarCalculoIntereses(); mostrarDiferenciaCuotas(); }
     if (t.closest && t.closest('#form-lote')) mostrarLote();
     if (t.id === 'p-monto') {
       const n = F.leerMonto(t.value);
@@ -3267,7 +3303,7 @@
     if (t.id === 't-entrega') document.getElementById('t-entrega-ayuda').textContent = textoEnDias(t.value);
     if (t.id === 'p-var') mostrarPreguntaValor();
     if (t.id === 'p-rec') document.getElementById('p-hasta-grupo').hidden = !t.checked;
-    if (t.id === 'pl-n' || t.id === 'pl-frec') rehacerFilasCuotas();
+    if (t.id === 'pl-n' || t.id === 'pl-frec') { rehacerFilasCuotas(); mostrarDiferenciaCuotas(); }
     if (t.name === 'clase') {
       const esDeuda = t.value === 'deuda';
       document.getElementById('pl-nombre-opc').hidden = !esDeuda;

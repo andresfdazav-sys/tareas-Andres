@@ -865,3 +865,5 @@ details.mini[open] > summary::before { content: "▾"; }
 }
 .hero-persona .barra-progreso { background: var(--borde); height: 8px; border-radius: 4px; overflow: hidden; }
 .hero-persona .barra-progreso > div { background: var(--ok); height: 100%; border-radius: 4px; }
+.dif-cuotas:empty { display: none; }
+.dif-cuotas { margin-top: -4px; }
