@@ -778,22 +778,32 @@
       '<button type="button" class="btn-icono plano" data-accion="mes-pagos" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
       pestanasPagos('mes') +
       (ui.pagosBuscando ? buscadorPagos([]) : '') +
-      '<div class="totales"><div><p>' + (cat ? 'Total ' + h(cat) : 'Total del mes') + '</p><strong>' + F.dinero(r.total) + '</strong></div>' +
-      '<div><p>Por pagar</p><strong class="' + (porPagar > 0 ? 't-urgente' : 't-ok') + '">' + F.dinero(porPagar) + '</strong></div></div>' +
-      (catsMes.length > 1 || cat ? '<div class="filtros" role="group" aria-label="Filtrar por categoría">' +
+      porPagarMes(porPagar, r, m, cat, atrasados.length) +
+      // Los filtros por categoría solo aparecen al buscar o cuando hay uno puesto (para poder quitarlo).
+      ((ui.pagosBuscando || cat) && catsMes.length > 1 ? '<div class="filtros" role="group" aria-label="Filtrar por categoría">' +
         [['', 'Todas']].concat(catsMes.map((c) => [c, c])).map(([k, txt]) => '<button type="button" class="filtro' + (cat === k ? ' activo' : '') + '" data-accion="filtro-cat" data-valor="' + h(k) + '" aria-pressed="' + (cat === k) + '">' + h(txt) + '</button>').join('') +
         '</div>' : '') +
       '<a class="enlace-cuotas" href="#/deudas"><span class="crece"><strong>Mis deudas y tarjetas</strong><span class="meta">' + h(resumenDeudasCorto()) + '</span></span>' + icono('der', 18) + '</a>' +
       (escritorio.matches ? '<a class="btn" href="#/agregar">+ Agregar</a>' : '') + '</header>' +
-      (!cat && catsMes.length > 1 ? resumenCategorias(rTodo.delMes, catsMes) : '') +
       '<div class="lista">' +
-        (urgentes.length ? seccion('Pendientes', tarjetasPagos(urgentes)) : '') +
+        (urgentes.length ? seccion('Vencidos y de hoy', tarjetasPagos(urgentes)) : '') +
         gruposPorQuincena(proximos) +
         // Si el mes se está acabando (desde el 25) o ya no queda nada, también lo del mes que sigue.
         (sigMes.length ? seccion('Ya viene ' + F.MESES[(m + 1) % 12] + ' · ' + F.dinero(sumaMontos(sigMes)), tarjetasPagos(sigMes)) : '') +
         (!urgentes.length && !proximos.length && !sigMes.length ? vacio(r.delMes.length ? 'Todo pagado este mes.' : (cat ? 'No hay pagos de ' + cat + ' en este mes.' : 'No hay pagos en este mes. Toca + para agregar uno.')) : '') +
-        (pagadosL.length ? seccion('Pagados en ' + F.MESES[m] + ' · ' + pagadosL.length, pagadosL.map(filaPagado).join('')) : '') +
+        (pagadosL.length ? '<details class="mini plegable"><summary>Ya pagados en ' + F.MESES[m] + ' · ' + pagadosL.length + ' · ' + F.dinero(sumaMontos(pagadosL)) + '</summary>' + pagadosL.map(filaPagado).join('') + '</details>' : '') +
+        // El reparto por categoría queda plegado al final: tocar una fila filtra la lista.
+        (!cat && catsMes.length > 1 ? '<details class="mini plegable"><summary>Por categoría</summary>' + resumenCategorias(rTodo.delMes, catsMes) + '</details>' : '') +
       '</div>' + (escritorio.matches ? '' : fab('#/agregar', 'Agregar')) + '</div>';
+  }
+  // Lo primero que se ve en Pagos: cuánto falta por pagar y cuánto va pagado del mes.
+  function porPagarMes(porPagar, r, m, cat, nAtrasados) {
+    const pagado = r.total - r.falta;
+    const pct = r.total ? Math.round(pagado / r.total * 100) : 0;
+    return '<section class="por-pagar"><p class="lbl">Por pagar' + (cat ? ' · ' + h(cat) : '') + '</p>' +
+      '<p class="grande ' + (porPagar > 0 ? 't-urgente' : 't-ok') + '">' + F.dinero(porPagar) + '</p>' +
+      '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' +
+      '<p class="meta">Pagado ' + F.dinero(pagado) + ' de ' + F.dinero(r.total) + ' en ' + h(F.MESES[m]) + (nAtrasados ? ' · incluye vencidos de antes' : '') + '</p></section>';
   }
 
   // Pagos próximos agrupados por la quincena con la que se pagan.
@@ -818,7 +828,7 @@
     }).filter((x) => x.total > 0).sort((x, y) => y.total - x.total);
     if (!filas.length) return '';
     const max = filas[0].total;
-    return '<section class="por-cat" aria-label="Pagos por categoría"><p class="seccion">Por categoría</p>' +
+    return '<section class="por-cat" aria-label="Pagos por categoría">' +
       filas.map((x) => '<button type="button" class="fila-cat" data-accion="filtro-cat" data-valor="' + h(x.c) + '">' +
         '<span class="fila-cat-cab"><span class="crece">' + h(x.c) + '</span><strong>' + F.dinero(x.total) + '</strong></span>' +
         '<span class="barra-cat" aria-hidden="true"><span style="width:' + Math.max(4, Math.round(x.total / max * 100)) + '%"></span></span>' +
@@ -1455,11 +1465,10 @@
     const r = finanzasPlan(x);
     const fila = (t, v, clase) => '<li' + (clase ? ' class="' + clase + '"' : '') + '><span class="crece">' + t + '</span><strong>' + v + '</strong></li>';
     if (x.tipo === 'prestamo') return '';
-    let html = '<section class="resumen-credito"><h2 class="h-sub">Resumen</h2><ul>';
+    // El saldo, las cuotas pagadas y la próxima ya están arriba: aquí solo lo que se ha pagado y las dos opciones.
+    let html = '<section class="resumen-credito"><h2 class="h-sub">Cuentas</h2><ul>';
     if (r.original) html += fila(x.tipo === 'compra' ? 'Valor de la compra' : 'Te prestaron', F.dinero(r.original));
-    html += fila('Cuotas', x.pagadas + ' de ' + x.cuotas + ' pagadas');
-    const se = Number(x.l[0].saldoEntidad) || 0, seAl = x.l[0].saldoAl || '';
-    if (se) html += fila('Saldo según ' + h(x.contraparte) + (seAl ? ' (' + F.corta(seAl) + ')' : ''), F.dinero(se), 'destacada');
+    const se = Number(x.l[0].saldoEntidad) || 0;
     const varia = x.l.some((c) => c.variable && !c.pagado);
     if (r.tieneInt) {
       html += fila('Capital pagado', F.dinero(r.capitalPagado)) + fila('Intereses pagados', F.dinero(r.interesesPagados)) +
@@ -1469,18 +1478,21 @@
       html += fila('Has pagado', F.dinero(r.pagadoCuotas));
     }
     html += '</ul>';
-    if (r.nPend) {
-      html += '<div class="opciones-pago"><div><p class="lbl">Si sigues pagando las cuotas</p><p class="grande">' + F.dinero(r.faltaCuotas) + '</p>' +
-        '<p class="meta">' + (varia ? 'Aprox. · ' : '') + r.nPend + (r.nPend === 1 ? ' cuota' : ' cuotas') + (x.l.some((c) => c.prima && !c.pagado) ? ' (con primas)' : '') + (r.tieneInt ? ' · capital ' + F.dinero(r.faltaCapital) + ' · intereses ' + F.dinero(r.faltaInteres) + (r.faltaFianza ? ' · fianza ' + F.dinero(r.faltaFianza) : '') : '') + '</p></div>';
-      if (se && !r.pagarHoy) html += '<div><p class="lbl">Si pagas todo hoy</p><p class="grande">' + F.dinero(se) + '</p><p class="meta">Saldo para cancelar según ' + h(x.contraparte) + (seAl ? ' el ' + F.corta(seAl) : '') + '</p></div>';
-      if (r.pagarHoy) {
-        html += '<div><p class="lbl">Si pagas todo hoy (aprox.)</p><p class="grande">' + F.dinero(r.pagarHoy) + '</p>' +
-          '<p class="meta">Capital ' + F.dinero(r.capitalPendiente) + ' + interés de ' + r.diasInteres + (r.diasInteres === 1 ? ' día' : ' días') + ' ' + F.dinero(r.interesHoy) + (r.ahorro > 0 ? ' · te ahorras unos ' + F.dinero(r.ahorro) : '') + '</p></div>';
-      }
-      html += '</div>' + (r.pagarHoy ? '<p class="ayuda-campo">El valor para pagar todo hoy es un cálculo con la tasa E.A.; la entidad te da el valor exacto.</p>' : '') +
-        (varia ? '<p class="ayuda-campo">La cuota cambia con los intereses: al tocar Pagado te pido el valor real. Para poner al día valores y saldo, vuelve a pegar el crédito en Pegar créditos.</p>' : '');
+    const hoyTotal = r.pagarHoy || se;
+    // Sin saldo ni intereses no hay con qué comparar: "si sigues pagando" sería lo mismo que el saldo de arriba.
+    if (r.nPend && hoyTotal) {
+      html += '<div class="opciones-pago"><div><p class="lbl">Si sigues las cuotas</p><p class="grande">' + F.dinero(r.faltaCuotas) + '</p>' +
+        '<p class="meta">' + (varia ? 'Aprox. · ' : '') + r.nPend + (r.nPend === 1 ? ' cuota' : ' cuotas') + (x.l.some((c) => c.prima && !c.pagado) ? ' (con primas)' : '') + (r.tieneInt ? ' · capital ' + F.dinero(r.faltaCapital) + ' · intereses ' + F.dinero(r.faltaInteres) + (r.faltaFianza ? ' · fianza ' + F.dinero(r.faltaFianza) : '') : '') + '</p></div>' +
+        (hoyTotal ? '<div><p class="lbl">Si pagas todo hoy' + (r.pagarHoy ? ' (aprox.)' : '') + '</p><p class="grande">' + F.dinero(hoyTotal) + '</p>' +
+          '<p class="meta">' + (r.pagarHoy ? 'Capital ' + F.dinero(r.capitalPendiente) + ' + interés de ' + r.diasInteres + (r.diasInteres === 1 ? ' día' : ' días') + ' ' + F.dinero(r.interesHoy) : 'Saldo de ' + h(x.contraparte)) +
+          (r.faltaCuotas - hoyTotal > 0 ? ' · ahorras ≈ ' + F.dinero(r.faltaCuotas - hoyTotal) : '') + '</p></div>' : '') +
+        '</div>';
+      const notas = [];
+      if (r.pagarHoy) notas.push('El valor de hoy es un cálculo; la entidad te da el exacto.');
+      if (varia) notas.push('Las cuotas cambian con los intereses: vuelve a pegar el crédito para ponerlas al día.');
+      if (notas.length) html += '<p class="ayuda-campo">' + notas.join(' ') + '</p>';
     }
-    if (!r.tieneInt && !se) html += '<p class="ayuda-campo">Para ver capital, intereses y cuánto pagarías si saldas hoy, toca Editar y llena la parte de Intereses.</p>';
+    if (!r.tieneInt && !se) html += '<p class="ayuda-campo">Para ver cuánto pagarías si saldas hoy, toca Editar y llena Intereses.</p>';
     return html + '</section>';
   }
 
@@ -1491,14 +1503,25 @@
     const prestamo = x.tipo === 'prestamo';
     const pct = Math.round(x.pagadas / x.cuotas * 100);
     const deuda = x.tipo === 'deuda';
-    const titulo = prestamo ? 'Préstamo a ' + x.contraparte : deuda ? 'Préstamo de ' + x.contraparte : nombreSinFecha(x);
+    // El título es el nombre del crédito (lo que Andrés reconoce); la entidad o persona va debajo.
+    const nombrePropio = x.nombre && x.nombre !== x.contraparte && !/^Préstamo (de|a|en) /.test(x.nombre);
+    const titulo = prestamo ? 'Préstamo a ' + x.contraparte : deuda ? (nombrePropio ? x.nombre : 'Préstamo de ' + x.contraparte) : nombreSinFecha(x);
+    const sub = prestamo ? (nombrePropio ? x.nombre : '') : deuda ? (nombrePropio ? x.contraparte : '') : (x.contraparte || 'Compra a cuotas');
+    // Lo grande es lo que falta: el saldo que da la entidad si lo hay, si no lo que suman las cuotas pendientes.
+    const se = Number(x.l[0].saldoEntidad) || 0, seAl = x.l[0].saldoAl || '';
+    const debe = x.falta > 0 ? (se || (x.rodante && x.proxima ? Number(x.proxima.saldoCap) || x.falta : x.falta)) : 0;
+    const lblDebe = x.falta <= 0 ? (prestamo ? 'Te pagó todo' : 'Terminaste de pagarlo') : prestamo ? 'Te debe' : se ? 'Saldo' + (sub ? '' : ' según ' + x.contraparte) + (seAl ? ' al ' + F.corta(seAl) : '') : 'Te falta pagar';
+    const prox = x.proxima;
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab-form"><a href="' + (x.tipo === 'prestamo' ? '#/me-deben' : '#/deudas') + '" class="enlace" data-atras>Volver</a><h1>' + h(titulo) + '</h1>' + (x.rodante ? '<span class="relleno"></span>' : '<a class="enlace" href="#/plan/' + encodeURIComponent(id) + '/editar">Editar</a>') + '</header>' +
-      '<section class="resumen"><div class="resumen-cab"><p>' + h(prestamo ? (x.nombre && x.nombre !== x.contraparte ? x.nombre : 'Le prestaste') : deuda ? (/^Préstamo de /.test(x.nombre) ? (Number(x.l[0].planTotal) ? 'Te prestaron' : 'Total a pagar') : x.nombre) : (x.contraparte || 'Compra a cuotas')) + '</p><p>' + x.pagadas + ' de ' + x.cuotas + (prestamo ? ' recibidas' : ' pagadas') + '</p></div>' +
-      '<p class="resumen-total">' + F.dinero(x.total) + '</p>' +
+      '<section class="resumen"><div class="resumen-cab"><p>' + h(lblDebe) + '</p><p>' + h(sub) + '</p></div>' +
+      (x.falta > 0 ? '<p class="resumen-total">' + F.dinero(debe) + '</p>' : '') +
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
-      '<p class="resumen-pie">' + (x.l.some((c) => c.interes && !c.pagado) ? 'Intereses por pagar ' + F.dinero(x.l.filter((c) => !c.pagado).reduce((s2, c) => s2 + Number(c.interes || 0), 0)) + ' · ' + (p0Tasa(x) ? String(p0Tasa(x)).replace('.', ',') + ' % E.A. · ' : '') : '') + (x.falta > 0 ? (x.l[0].saldoEntidad ? 'Saldo ' + F.dinero(x.l[0].saldoEntidad) : (prestamo ? 'Te debe ' : 'Faltan ') + F.dinero(x.falta)) + ' · última cuota ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : (prestamo ? 'Te pagó todo' : 'Terminaste de pagarla')) + '</p></section>' +
+      '<p class="resumen-pie">' + x.pagadas + ' de ' + x.cuotas + (prestamo ? ' cuotas recibidas' : ' cuotas pagadas') + (x.falta > 0 ? ' · termina ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : '') + '</p>' +
+      (prox ? '<div class="resumen-prox"><span class="crece">' + (prestamo ? 'Próximo cobro' : 'Próxima cuota') + '<br><strong>' + (prox.variable ? '≈ ' : '') + F.dinero(prox.monto) + (prox.prima ? ' · prima' : '') + '</strong></span><span class="cuando-prox">' + h(F.etiquetaPlazo(prox.fecha)) + '<br>' + F.corta(prox.fecha) + '</span></div>' : '') +
+      '</section>' +
       (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + difPlan(x) + cajaVinculo(x) + datosCompra(x) + resumenCredito(x) +
+      '<h2 class="h-sub cab-cuotas">Cuotas</h2>' +
       listaCuotasPlan(l, (c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
         '<span class="num-cuota">' + c.cuota + '</span>' +
         '<span class="crece"><strong>' + (c.variable && !c.pagado ? '≈ ' : '') + F.dinero(c.monto) + (c.prima ? ' · prima' : '') + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
