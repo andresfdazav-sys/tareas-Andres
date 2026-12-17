@@ -2305,13 +2305,15 @@
     const deudaBase = !id && vinculoId && cuotasDe(vinculoId).length ? infoPlan(vinculoId, cuotasDe(vinculoId)) : null;
     const p0 = l[0] || (deudaBase ? { contraparte: deudaBase.paraPersona, planNombre: 'Préstamo en ' + deudaBase.contraparte, planTotal: Number(cuotasDe(vinculoId)[0].planTotal) || 0, monto: cuotasDe(vinculoId)[0].monto, vinculo: vinculoId } : {});
     const pend = l.filter((c) => !c.pagado);
+    // Las primas no son la cuota normal: el valor y la fecha del formulario son los de las cuotas normales.
+    const pendReg = pend.filter((c) => !c.prima);
     // El valor que más se repite (en préstamos que hiciste cada cuota puede tener otro valor).
     const moda = (lista) => { const k = {}; lista.forEach((c) => { k[c.monto] = (k[c.monto] || 0) + 1; }); return Object.keys(k).sort((a, b) => k[b] - k[a])[0]; };
-    const valorCuota = tipo === 'prestamo' && l.length ? Number(moda(l)) : pend.length ? pend[0].monto : (p0.monto || '');
+    const valorCuota = tipo === 'prestamo' && l.length ? Number(moda(l)) : pendReg.length ? pendReg.sort(porFecha('fecha'))[0].monto : pend.length ? pend[0].monto : (p0.monto || '');
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
     const primera = x ? p0.fecha : F.hoyIso();
     const fin = x && x.tipo !== 'prestamo' && Number(p0.tasaEA) ? finanzasPlan(x) : null;
-    const proximaPend = x ? (pend.length ? pend.sort(porFecha('fecha'))[0].fecha : l[l.length - 1].fecha) : F.hoyIso();
+    const proximaPend = x ? (pendReg.length ? pendReg.sort(porFecha('fecha'))[0].fecha : pend.length ? pend.sort(porFecha('fecha'))[0].fecha : l[l.length - 1].fecha) : F.hoyIso();
     const frec = p0.planFrecuencia || 'mensual';
     const filasIniciales = l.map((c) => ({ fecha: c.fecha, pagada: !!c.pagado, fija: !!c.pagado, monto: Number(c.monto) !== Number(valorCuota) ? c.monto : 0 }));
     const av = String(p0.avisos == null ? '3,1,0' : p0.avisos).split(',');
@@ -2585,8 +2587,19 @@
     const pagadasYa = existentes.length ? existentes.filter((c) => c.pagado).length : Math.max(0, Math.min(n, Math.floor(Number(fd.get('pagadas')) || 0)));
     // En compras y préstamos que debes, la fecha que se escribe es la de la próxima cuota por pagar.
     const frecForm = fd.get('frecuencia') || 'mensual';
-    for (let i = 0; i < n; i++) fechas.push((prestamo && fd.get('f' + i)) || (prestamo ? fechaCuota(primera, i, frecForm) : frecForm === 'quincenas' ? quincenaMas(primera, i - pagadasYa) : F.sumarMeses(primera, i - pagadasYa, F.aFecha(primera).getDate())));
-    const desorden = fechas.findIndex((x, i) => i > 0 && x < fechas[i - 1]);
+    // Créditos con primas: las primas conservan su fecha y valor; las cuotas normales se cuentan aparte.
+    const primaDe = (i) => (prestamo ? null : existentes.find((c) => c.cuota === i && c.prima)) || null;
+    const conPrimas = existentes.some((c) => c.prima);
+    const pagadasReg = conPrimas ? existentes.filter((c) => c.pagado && !c.prima).length : pagadasYa;
+    const paso = (k) => (frecForm === 'quincenas' ? quincenaMas(primera, k) : F.sumarMeses(primera, k, F.aFecha(primera).getDate()));
+    let r = 0;
+    for (let i = 0; i < n; i++) {
+      const pr = primaDe(i + 1);
+      if (pr) { fechas.push(pr.fecha); continue; }
+      fechas.push((prestamo && fd.get('f' + i)) || (prestamo ? fechaCuota(primera, i, frecForm) : paso((conPrimas ? r : i) - pagadasReg)));
+      r++;
+    }
+    const desorden = conPrimas ? -1 : fechas.findIndex((x, i) => i > 0 && x < fechas[i - 1]);
     if (desorden > 0) { err.textContent = 'La cuota ' + (desorden + 1) + ' tiene una fecha antes que la cuota ' + desorden + '.'; return false; }
     if (existentes.length && n < Math.max(0, ...existentes.filter((c) => c.pagado).map((c) => c.cuota))) {
       err.textContent = 'Ya hay cuotas pagadas por encima de ' + n + '.'; f.cuotas.focus(); return false;
@@ -2624,7 +2637,7 @@
       const fila = calc && !yaPagada ? calc.filas[i - 1 - calc.pagadas] : null;
       S.upsert('pago', Object.assign({}, previa || {}, comun, {
         id: previa ? previa.id : id + '-' + i, cuota: i, concepto, fecha, dia,
-        monto: fila ? fila.capital + fila.interes + fila.fianza : montoDe(i),
+        monto: primaDe(i) ? primaDe(i).monto : fila ? fila.capital + fila.interes + fila.fianza : montoDe(i),
         capital: fila ? fila.capital : 0, interes: fila ? fila.interes : 0, fianzaCuota: fila ? fila.fianza : 0,
         pagado: yaPagada, pagadoEl: yaPagada ? fecha : '',
       }));
