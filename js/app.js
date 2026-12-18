@@ -2705,12 +2705,14 @@
       const faltan = libres.length - nuevasPagadas;
       if (primasFaltan > faltan) { err.textContent = 'Hay más primas (' + primasFaltan + ') que cuotas por pagar (' + faltan + ').'; f.primasFaltan.focus(); return false; }
       const lista = cuotasConPrimas({ normales: faltan - primasFaltan, primas: primasFaltan, primera, frec: frecForm, valor, valorPrima, proximaPrima: fd.get('proximaPrima') || primera });
+      // Una cuota ya pagada por el valor exacto de la prima es la prima (p. ej. la de diciembre marcada a mano).
+      if (valorPrima && valorPrima !== valor) existentes.forEach((c) => { if (c.pagado && !c.prima && Number(c.monto) === valorPrima) c.prima = true; });
       // La nota del crédito pegado dice cuántas primas y de cuánto: se pone al día con lo que se guardó.
       const nPrimasTot = existentes.filter((c) => c.prima && c.pagado && c.cuota <= n).length + primasFaltan;
       const notaPrimas = nPrimasTot ? nPrimasTot + (nPrimasTot === 1 ? ' prima de ' : ' primas de ') + F.dinero(valorPrima || Number((existentes.find((c) => c.prima) || {}).monto) || 0) : '';
       if (existentes[0] && existentes[0].planNota) comun.planNota = existentes[0].planNota.replace(/(\s·\s)?\d+ primas? de [^·]+/, '').trim() + (notaPrimas ? ' · ' + notaPrimas : '');
       const conceptoDe = (i, prima) => (prima ? 'Prima de ' + contraparte + ' (' + nombre + ')' : deuda && !/^Préstamo de /.test(nombre) ? 'Préstamo de ' + contraparte + ' (' + nombre + ')' : nombre) + ' · cuota ' + i + ' de ' + n;
-      existentes.filter((c) => c.pagado && c.cuota <= n).forEach((c) => S.upsert('pago', Object.assign({}, c, comun, { concepto: conceptoDe(c.cuota, c.prima) })));
+      existentes.filter((c) => c.pagado && c.cuota <= n).forEach((c) => S.upsert('pago', Object.assign({}, c, comun, { concepto: conceptoDe(c.cuota, c.prima), prima: !!c.prima })));
       libres.forEach((i, k) => {
         const previa = existentes.find((c) => c.cuota === i);
         const yaPagada = k < nuevasPagadas;
