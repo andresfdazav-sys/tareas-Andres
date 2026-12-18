@@ -901,3 +901,32 @@ details.plegable .fila-cat { background: var(--fondo); }
 .resumen-credito .opciones-pago .grande { font-size: clamp(16px, 4.8vw, 20px); white-space: nowrap; }
 .resumen-credito .opciones-pago .lbl { font-size: 12px; }
 .cab-cuotas + .lista-cuotas, .cab-cuotas + details.mini { margin-top: 8px; }
+/* Para otros (v50): una tarjeta por crédito con lo que pagas y lo que te dan, lado a lado. */
+.persona-otros { display: flex; flex-direction: column; gap: 10px; }
+.cab-persona { display: flex; align-items: center; gap: 10px; color: var(--texto); text-decoration: none; padding: 2px 0; }
+.cab-persona .avatar { flex: 0 0 36px; height: 36px; border-radius: 50%; background: var(--primario-claro); color: var(--primario); font-weight: 700; font-size: 16px; display: grid; place-items: center; }
+.cab-persona strong { display: block; font-size: 17px; }
+.cab-persona .meta { font-size: 12.5px; color: var(--suave); }
+.para-otro { background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.para-otro-cab { display: flex; align-items: flex-start; gap: 10px; }
+.para-otro-cab strong { display: block; font-size: 15px; }
+.para-otro-cab .meta { display: block; font-size: 12.5px; color: var(--suave); }
+.para-otro-cab .falta { text-align: right; flex-shrink: 0; }
+.dos-lados { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.lado-prox { background: var(--fondo); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; border-left: 3px solid var(--borde); }
+.lado-prox.u-urgente { border-left-color: var(--urgente, #E5484D); }
+.lado-prox.u-pronto { border-left-color: var(--pronto, #F5A524); }
+.lado-prox.u-tiempo { border-left-color: var(--primario); }
+.lado-prox .quien { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--texto-2); overflow-wrap: anywhere; }
+.lado-prox .monto-prox { font-size: clamp(16px, 4.6vw, 18px); font-weight: 700; white-space: nowrap; }
+.lado-prox .meta { font-size: 12px; color: var(--suave); }
+.lado-prox .meta.u-urgente { color: var(--urgente-texto); }
+.lado-prox .marca { margin-top: 6px; }
+.lado-prox .listo { color: var(--ok); display: inline-flex; gap: 4px; align-items: center; margin-top: 4px; }
+.lado-prox.repone { border: 1px dashed var(--borde-campo); gap: 6px; }
+.lado-prox.repone .btn { width: 100%; white-space: normal; text-align: center; }
+.nota-plata { margin: 0; font-size: 12.5px; color: var(--pronto-texto); font-weight: 600; }
+.lado-prox .quien { display: block; max-width: 100%; }
+.lado-prox .quien svg { vertical-align: -2px; margin-left: 2px; }
+.lado-prox.repone .btn { height: auto; min-height: 34px; padding: 6px 8px; line-height: 1.2; }
+.lado-prox .marca { margin: 6px 0 0; }

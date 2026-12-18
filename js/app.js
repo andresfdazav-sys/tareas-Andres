@@ -1249,57 +1249,72 @@
         '</div>' : '') +
       '</div>';
   }
-  // Un crédito a tu nombre y lo que la persona te repone, en una tarjeta con las dos listas.
-  function creditoConPersona(x, otro, titulo, persona) {
-    const pagado = sumaMontos(x.l.filter((c) => c.pagado)), recibido = sumaMontos(otro.l.filter((c) => c.pagado));
-    const debeYa = pagado - recibido;
-    return '<div class="credito-otro">' +
-      '<div class="cab-credito"><strong>' + h(titulo) + '</strong>' +
-        '<span class="saldos"><span>Pagaste <b>' + F.dinero(pagado) + '</b></span><span>Te dio <b>' + F.dinero(recibido) + '</b></span>' +
-        '<span>Falta que te dé <b class="t-ok">' + F.dinero(Math.max(0, otro.falta)) + '</b></span></span></div>' +
-      (debeYa > 0 ? '<p class="alerta-plata">Has pagado ' + F.dinero(debeYa) + ' más de lo que ' + h(persona) + ' te ha dado.</p>' : '') +
-      '<div class="lados">' +
-        listaCuotas(x.l, 'Pagué', 'Pagada', 'Pagas a <strong>' + h(x.contraparte || 'la entidad') + '</strong>', x.id) +
-        listaCuotas(otro.l, 'Me dio', 'Te la dio', 'Te paga <strong>' + h(persona) + '</strong>', otro.id) +
-      '</div></div>';
+  // Una columna de la tarjeta "Para otros": la próxima cuota de un lado (lo que pagas o lo que te dan),
+  // con su botón. El detalle completo está al tocar la cabecera.
+  function ladoProximo(l, quien, txt, planId, listo) {
+    const pend = l.filter((c) => !c.pagado).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || a.cuota - b.cuota);
+    const c = pend[0];
+    const fin = finVentana(pend);
+    const masMes = pend.slice(1).filter((q) => String(q.fecha) <= fin).length;
+    return '<div class="lado-prox' + (c ? ' u-' + F.urgencia(c.fecha) : '') + '">' +
+      '<button type="button" class="quien" data-accion="ver-plan" data-id="' + h(planId) + '">' + quien + icono('der', 13, 2.4) + '</button>' +
+      (c ? '<strong class="monto-prox">' + F.dinero(c.monto) + '</strong>' +
+        '<span class="meta cuando u-' + F.urgencia(c.fecha) + '">' + h(F.diasHasta(c.fecha) < 0 ? 'Vencida · ' + F.corta(c.fecha) : F.corta(c.fecha)) + ' · ' + c.cuota + '/' + c.cuotas + '</span>' +
+        (masMes ? '<span class="meta">y ' + masMes + ' más este mes</span>' : '') + marcaCuota(c, txt)
+        : '<span class="meta listo">' + icono('check', 12, 3) + ' ' + h(listo) + '</span>') +
+      '</div>';
   }
-  // Pestaña "Para otros": créditos o compras a tu nombre que otra persona te repone.
+  // Un crédito a tu nombre para otra persona: lo que pagas a la entidad y lo que te repone, lado a lado.
+  function tarjetaParaOtro(x, persona) {
+    const otro = x.vinculo ? planVinculado(x) : null;
+    const nombre = x.nombre && !/^Préstamo de /.test(x.nombre) ? x.nombre : 'Préstamo';
+    const pagado = sumaMontos(x.l.filter((c) => c.pagado));
+    const conRepone = !!(otro && otro.id);
+    const recibido = conRepone ? sumaMontos(otro.l.filter((c) => c.pagado)) : 0;
+    const adelantado = conRepone ? pagado - recibido : 0;
+    const falta = conRepone ? Math.max(0, otro.falta) : Math.max(0, x.falta);
+    return '<article class="para-otro">' +
+      '<div class="para-otro-cab"><span class="crece"><strong>' + h(nombre) + '</strong><span class="meta">' + h(x.contraparte || 'Entidad') + '</span></span>' +
+        '<span class="falta"><span class="meta">' + (conRepone ? 'Te debe' : 'Falta pagar') + '</span><strong class="' + (conRepone ? 't-ok' : '') + '">' + F.dinero(falta) + '</strong></span></div>' +
+      '<div class="dos-lados">' +
+        ladoProximo(x.l, 'Pagas a ' + h(x.contraparte || 'la entidad'), 'Pagué', x.id, 'Ya pagaste todo') +
+        (conRepone ? ladoProximo(otro.l, 'Te paga ' + h(persona), 'Me dio', otro.id, 'Ya te pagó todo')
+          : '<div class="lado-prox repone"><span class="quien">¿Cómo te paga ' + h(persona) + '?</span>' +
+            '<button type="button" class="btn secundario chico" data-accion="repone-igual" data-id="' + h(x.id) + '">Igual que la entidad</button>' +
+            '<a class="btn secundario chico" href="#/plan/nuevo/prestamo/' + encodeURIComponent(x.id) + '">Otras fechas</a></div>') +
+      '</div>' +
+      (adelantado > 0 ? '<p class="nota-plata">Has puesto ' + F.dinero(adelantado) + ' más de lo que ' + h(persona) + ' te ha dado.</p>' : '') +
+      '</article>';
+  }
+  // Pestaña "Para otros": créditos o compras a tu nombre que otra persona te repone, por persona.
   function vistaParaOtros() {
     const deudas = planes('compra').concat(planes('deuda')).filter((x) => x.paraPersona).sort(porProxima);
     const nombres = [];
     deudas.forEach((x) => { if (!nombres.some((n) => clavePersona(n) === clavePersona(x.paraPersona))) nombres.push(x.paraPersona); });
+    const mes = F.hoyIso().slice(0, 7);
+    const delMes = (l) => l.filter((c) => !c.pagado && fechaBase(c).slice(0, 7) <= mes);
     const bloques = nombres.map((n) => {
       const suyas = deudas.filter((x) => clavePersona(x.paraPersona) === clavePersona(n));
       const activas = suyas.filter((x) => x.falta > 0 || (x.vinculo && planVinculado(x).falta > 0));
       const terminadas = suyas.filter((x) => !activas.includes(x));
       const d = deudaDePersona(n);
-      const fila = (x) => {
-        const otro = x.vinculo ? planVinculado(x) : null;
-        const titulo = (x.nombre && !/^Préstamo de /.test(x.nombre) ? x.nombre : 'Préstamo') + ' (' + x.contraparte + ')';
-        if (otro && otro.id) return creditoConPersona(x, otro, titulo, n);
-        const pagado = sumaMontos(x.l.filter((c) => c.pagado));
-        return '<div class="credito-otro"><div class="cab-credito"><strong>' + h(titulo) + '</strong>' +
-          '<span class="saldos"><span>Pagaste <b>' + F.dinero(pagado) + '</b></span><span>Te falta pagar <b>' + F.dinero(Math.max(0, x.falta)) + '</b></span></span></div>' +
-          '<div class="repone"><p class="meta">¿Cómo te paga ' + h(n) + ' este crédito?</p><div class="acciones-deudas">' +
-            '<button type="button" class="btn secundario chico" data-accion="repone-igual" data-id="' + h(x.id) + '">Lo mismo, en las mismas fechas</button>' +
-            '<a class="btn secundario chico" href="#/plan/nuevo/prestamo/' + encodeURIComponent(x.id) + '">Distinto</a></div></div>' +
-          listaCuotas(x.l, 'Pagué', 'Pagada', 'Pagas a <strong>' + h(x.contraparte || 'la entidad') + '</strong>', x.id) + '</div>';
-      };
-      return { n, falta: d.falta, html: '<section class="bloque persona"><div class="caja-cab sin-borde"><h2>' + h(n) + '</h2>' + (d.falta > 0 ? '<span class="meta">Te debe ' + F.dinero(d.falta) + '</span>' : '') + '</div>' +
-        '<div class="por-cat">' + (activas.length ? activas.map(fila).join('') : vacio('Ya está todo pagado.')) + '</div>' +
-        (terminadas.length ? '<details class="terminadas"><summary>Terminados · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(fila).join('') + '</div></details>' : '') +
-        enlacePersona(d) + '</section>' };
+      return { n, falta: d.falta, html: '<section class="bloque persona-otros">' +
+        '<a class="cab-persona" href="#/persona/' + encodeURIComponent(n) + '"><span class="avatar" aria-hidden="true">' + h(n.trim().charAt(0).toUpperCase()) + '</span>' +
+          '<span class="crece"><strong>' + h(n) + '</strong><span class="meta">' + (d.falta > 0 ? 'Te debe ' + F.dinero(d.falta) : 'Al día') + ' · ver todo y compartir</span></span>' + icono('der', 16) + '</a>' +
+        (activas.length ? activas.map((x) => tarjetaParaOtro(x, n)).join('') : vacio('Ya está todo pagado.')) +
+        (terminadas.length ? '<details class="terminadas"><summary>Terminados · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaPlan).join('') + '</div></details>' : '') +
+        '</section>' };
     }).sort((a, b) => b.falta - a.falta);
-    const mes = F.hoyIso().slice(0, 7);
-    const pagasMes = sumaMontos([].concat(...deudas.map((x) => x.l.filter((c) => !c.pagado && fechaBase(c).slice(0, 7) <= mes))));
+    const pagasMes = sumaMontos([].concat(...deudas.map((x) => delMes(x.l))));
+    const recibesMes = sumaMontos([].concat(...deudas.map((x) => (x.vinculo ? delMes(cuotasDe(x.vinculo)) : []))));
+    const teDeben = bloques.reduce((s2, b) => s2 + b.falta, 0);
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
       '<header class="cab columna"><div class="cab-fila"><h1>Pagos</h1></div>' + pestanasPagos('otros') +
-      '<p class="ayuda">Créditos o compras a tu nombre que otra persona te repone: lo que pagas a la entidad y lo que la persona te va pagando.</p>' +
-      '<div class="totales"><div><p>Te deben</p><strong class="t-ok">' + F.dinero(bloques.reduce((s2, b) => s2 + b.falta, 0)) + '</strong></div>' +
-      '<div><p>Pagas a entidades este mes</p><strong>' + F.dinero(pagasMes) + '</strong></div></div>' +
-      '<div class="acciones-deudas"><a class="btn" href="#/plan/nuevo/otro">+ Crédito o compra para otra persona</a></div>' +
+      (bloques.length ? '<section class="por-pagar"><p class="lbl">Te deben</p><p class="grande t-ok">' + F.dinero(teDeben) + '</p>' +
+        '<p class="meta">' + (pagasMes ? 'Este mes pagas ' + F.dinero(pagasMes) + ' a las entidades' : 'Este mes ya pagaste a las entidades') + ' · ' + (recibesMes ? 'te deben dar ' + F.dinero(recibesMes) : 'ya te dieron lo del mes') + '</p></section>' : '') +
+      (escritorio.matches ? '<a class="btn" href="#/plan/nuevo/otro">+ Crédito o compra para otra persona</a>' : '') +
       '</header>' +
-      (bloques.length ? bloques.map((b) => b.html).join('') : vacio('No tienes créditos a tu nombre para otras personas. Al agregar uno, en "Es para otra persona" escribe para quién es.')) +
+      (bloques.length ? bloques.map((b) => b.html).join('') : vacio('Aquí van los créditos o compras a tu nombre que otra persona te va pagando. Toca + para agregar uno.')) +
       (escritorio.matches ? '' : fab('#/plan/nuevo/otro', 'Nuevo crédito para otra persona')) + '</div>';
   }
   // Pestaña "Le presté": préstamos de tu plata a otras personas, por persona.
