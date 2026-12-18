@@ -2411,7 +2411,7 @@
         '<ol id="pl-filas" class="lista-cuotas editable">' + filasCuotas(filasIniciales, prestamo) + '</ol></fieldset>'
       : '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-n">Número de cuotas</label><input id="pl-n" name="cuotas" type="number" min="1" max="120" class="campo" required value="' + h(x ? x.cuotas : '') + '" placeholder="Ej.: 12"></div>' +
-        '<div class="campo-grupo"><label class="lbl" for="pl-pagadas">Cuotas ya pagadas</label><input id="pl-pagadas" name="pagadas" type="number" min="0" max="120" class="campo" value="' + (x ? x.pagadas : 0) + '"' + (x ? ' readonly aria-describedby="pl-pagadas-ayuda"' : '') + '>' + (x ? '<p class="ayuda-campo" id="pl-pagadas-ayuda">Se marcan en la lista de cuotas</p>' : '') + '</div>' +
+        '<div class="campo-grupo"><label class="lbl" for="pl-pagadas">Cuotas ya pagadas</label><input id="pl-pagadas" name="pagadas" type="number" min="0" max="120" class="campo" value="' + (x ? x.pagadas : 0) + '"' + (x && !conPrimas ? ' readonly aria-describedby="pl-pagadas-ayuda"' : '') + '>' + (x ? '<p class="ayuda-campo" id="pl-pagadas-ayuda">' + (conPrimas ? 'Si falta una pagada al comienzo, súbelo: se agrega antes de la primera' : 'Se marcan en la lista de cuotas') + '</p>' : '') + '</div>' +
       '</div>' +
       '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-fecha">Fecha límite de la próxima cuota</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(proximaPend) + '"></div>' +
@@ -2697,32 +2697,38 @@
       if (primasFaltan && !valorPrima) { err.textContent = 'Escribe el valor de cada prima.'; f.valorPrima.focus(); return false; }
       if (primasFaltan && !fd.get('proximaPrima')) { err.textContent = 'Elige la fecha de la próxima prima.'; f.proximaPrima.focus(); return false; }
       if (calc) { err.textContent = 'Con primas, deja vacía la parte de intereses.'; return false; }
-      const pagadasIdx = existentes.filter((c) => c.pagado && c.cuota <= n).map((c) => c.cuota);
-      const libres = [];
-      for (let i = 1; i <= n; i++) if (!pagadasIdx.includes(i)) libres.push(i);
-      // En un crédito nuevo, las "ya pagadas" son las primeras y van hacia atrás desde la próxima cuota.
-      const nuevasPagadas = existentes.length ? 0 : Math.min(pagadasYa, libres.length);
-      const faltan = libres.length - nuevasPagadas;
-      if (primasFaltan > faltan) { err.textContent = 'Hay más primas (' + primasFaltan + ') que cuotas por pagar (' + faltan + ').'; f.primasFaltan.focus(); return false; }
-      const lista = cuotasConPrimas({ normales: faltan - primasFaltan, primas: primasFaltan, primera, frec: frecForm, valor, valorPrima, proximaPrima: fd.get('proximaPrima') || primera });
+      const pagadasPrev = existentes.filter((c) => c.pagado && c.cuota <= n);
       // Una cuota ya pagada por el valor exacto de la prima es la prima (p. ej. la de diciembre marcada a mano).
-      if (valorPrima && valorPrima !== valor) existentes.forEach((c) => { if (c.pagado && !c.prima && Number(c.monto) === valorPrima) c.prima = true; });
+      if (valorPrima && valorPrima !== valor) pagadasPrev.forEach((c) => { if (!c.prima && Number(c.monto) === valorPrima) c.prima = true; });
+      // Cuántas van pagadas: lo que diga el formulario. Si sube, las que faltaban se ponen antes de la
+      // primera cuota normal pagada (o de la próxima cuota), hacia atrás.
+      const pedidas = Math.max(pagadasPrev.length, Math.min(n, Math.floor(Number(fd.get('pagadas')) || 0)));
+      const faltan = n - pedidas;
+      if (primasFaltan > faltan) { err.textContent = 'Hay más primas (' + primasFaltan + ') que cuotas por pagar (' + faltan + ').'; f.primasFaltan.focus(); return false; }
+      const desde = pagadasPrev.filter((c) => !c.prima).map((c) => c.fecha).sort()[0] || primera;
+      const extras = [];
+      for (let k = 1; k <= pedidas - pagadasPrev.length; k++) {
+        extras.push({ fecha: frecForm === 'quincenas' ? quincenaMas(desde, -k) : F.sumarMeses(desde, -k, F.aFecha(desde).getDate()), monto: valor, prima: false, pagado: true });
+      }
+      const lista = cuotasConPrimas({ normales: faltan - primasFaltan, primas: primasFaltan, primera, frec: frecForm, valor, valorPrima, proximaPrima: fd.get('proximaPrima') || primera });
+      // Todas las cuotas por fecha, numeradas de nuevo (las pagadas conservan su valor y su fecha).
+      const todas = pagadasPrev.map((c) => ({ doc: c, fecha: c.fecha, prima: !!c.prima, pagado: true })).concat(extras, lista.map((q) => Object.assign(q, { pagado: false })))
+        .sort((a, b) => a.fecha.localeCompare(b.fecha) || (b.pagado - a.pagado) || (b.prima - a.prima));
       // La nota del crédito pegado dice cuántas primas y de cuánto: se pone al día con lo que se guardó.
-      const nPrimasTot = existentes.filter((c) => c.prima && c.pagado && c.cuota <= n).length + primasFaltan;
+      const nPrimasTot = todas.filter((q) => q.prima).length;
       const notaPrimas = nPrimasTot ? nPrimasTot + (nPrimasTot === 1 ? ' prima de ' : ' primas de ') + F.dinero(valorPrima || Number((existentes.find((c) => c.prima) || {}).monto) || 0) : '';
       if (existentes[0] && existentes[0].planNota) comun.planNota = existentes[0].planNota.replace(/(\s·\s)?\d+ primas? de [^·]+/, '').trim() + (notaPrimas ? ' · ' + notaPrimas : '');
       const conceptoDe = (i, prima) => (prima ? 'Prima de ' + contraparte + ' (' + nombre + ')' : deuda && !/^Préstamo de /.test(nombre) ? 'Préstamo de ' + contraparte + ' (' + nombre + ')' : nombre) + ' · cuota ' + i + ' de ' + n;
-      existentes.filter((c) => c.pagado && c.cuota <= n).forEach((c) => S.upsert('pago', Object.assign({}, c, comun, { concepto: conceptoDe(c.cuota, c.prima), prima: !!c.prima })));
-      libres.forEach((i, k) => {
-        const previa = existentes.find((c) => c.cuota === i);
-        const yaPagada = k < nuevasPagadas;
-        const q = yaPagada ? { fecha: frecForm === 'quincenas' ? quincenaMas(primera, k - nuevasPagadas) : F.sumarMeses(primera, k - nuevasPagadas, F.aFecha(primera).getDate()), monto: valor, prima: false } : lista[k - nuevasPagadas];
-        S.upsert('pago', Object.assign({}, previa || {}, comun, {
-          id: previa ? previa.id : id + '-' + i, cuota: i, concepto: conceptoDe(i, q.prima), fecha: q.fecha, dia: F.aFecha(q.fecha).getDate(),
-          monto: q.monto, prima: q.prima, capital: 0, interes: 0, fianzaCuota: 0, pagado: yaPagada, pagadoEl: yaPagada ? q.fecha : '',
-        }));
+      const escritos = new Set();
+      todas.forEach((q, k) => {
+        const i = k + 1;
+        const base = q.doc || existentes.find((c) => c.cuota === i && !c.pagado) || {};
+        const doc = Object.assign({}, base, comun, { id: id + '-' + i, cuota: i, concepto: conceptoDe(i, q.prima), prima: !!q.prima },
+          q.doc ? {} : { fecha: q.fecha, dia: F.aFecha(q.fecha).getDate(), monto: q.monto, capital: 0, interes: 0, fianzaCuota: 0, pagado: q.pagado, pagadoEl: q.pagado ? q.fecha : '' });
+        escritos.add(doc.id);
+        S.upsert('pago', doc);
       });
-      existentes.filter((c) => c.cuota > n).forEach((c) => S.eliminar('pago', c.id));
+      existentes.filter((c) => !escritos.has(c.id)).forEach((c) => S.eliminar('pago', c.id));
       if (espejo) {
         crearEspejo(id, espejo);
         irA('#/persona/' + encodeURIComponent(comun.paraPersona));
