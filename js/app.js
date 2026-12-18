@@ -839,6 +839,8 @@
   // ---------- vista: Cuotas y préstamos ----------
   // Un "plan" es una compra a cuotas o un préstamo que hiciste: cada cuota es un documento en pagos
   // con plan (id), planNombre, contraparte (tarjeta o persona), cuota, cuotas y, en préstamos, tipo 'cobro'.
+  // Fecha corta con el año, para el detalle de un crédito (sus cuotas cruzan varios años): "15 dic 2026".
+  const cortaAnio = (iso) => F.corta(iso) + ' ' + String(iso).slice(0, 4);
   function cuotasDe(planId) { return todos().filter((p) => p.plan === planId).sort((a, b) => a.cuota - b.cuota); }
   // compra = compra a cuotas · deuda = préstamo que te hicieron · prestamo = préstamo que hiciste (cobro).
   const tipoPlan = (p) => (p.tipo === 'cobro' ? 'prestamo' : p.planTipo === 'deuda' ? 'deuda' : 'compra');
@@ -1531,13 +1533,13 @@
       (x.falta > 0 ? '<p class="resumen-total">' + F.dinero(debe) + '</p>' : '') +
       '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cuotas ' + (prestamo ? 'recibidas' : 'pagadas') + '"><div style="width:' + pct + '%"></div></div>' +
       '<p class="resumen-pie">' + x.pagadas + ' de ' + x.cuotas + (prestamo ? ' cuotas recibidas' : ' cuotas pagadas') + (x.falta > 0 ? ' · termina ' + F.corta(x.ultima) + ' ' + F.aFecha(x.ultima).getFullYear() : '') + '</p>' +
-      (prox ? '<div class="resumen-prox"><span class="crece">' + (prestamo ? 'Próximo cobro' : 'Próxima cuota') + '<br><strong>' + (prox.variable ? '≈ ' : '') + F.dinero(prox.monto) + (prox.prima ? ' · prima' : '') + '</strong></span><span class="cuando-prox">' + h(F.etiquetaPlazo(prox.fecha)) + '<br>' + F.corta(prox.fecha) + '</span></div>' : '') +
+      (prox ? '<div class="resumen-prox"><span class="crece">' + (prestamo ? 'Próximo cobro' : 'Próxima cuota') + '<br><strong>' + (prox.variable ? '≈ ' : '') + F.dinero(prox.monto) + (prox.prima ? ' · prima' : '') + '</strong></span><span class="cuando-prox">' + h(F.etiquetaPlazo(prox.fecha)) + '<br>' + cortaAnio(prox.fecha) + '</span></div>' : '') +
       '</section>' +
       (x.nota ? '<p class="ayuda">' + h(x.nota) + '</p>' : '') + difPlan(x) + cajaVinculo(x) + datosCompra(x) + resumenCredito(x) +
       '<h2 class="h-sub cab-cuotas">Cuotas</h2>' +
       listaCuotasPlan(l, (c) => '<li class="' + (c.pagado ? 'hecha' : 'u-' + F.urgencia(c.fecha)) + '">' +
         '<span class="num-cuota">' + c.cuota + '</span>' +
-        '<span class="crece"><strong>' + (c.variable && !c.pagado ? '≈ ' : '') + F.dinero(c.monto) + (c.prima ? ' · prima' : '') + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + F.corta(c.pagadoEl || c.fecha) : h(F.etiquetaPlazo(c.fecha)) + (F.diasHasta(c.fecha) > 3 ? '' : ' · ' + F.corta(c.fecha))) + '</span></span>' +
+        '<span class="crece"><strong>' + (c.variable && !c.pagado ? '≈ ' : '') + F.dinero(c.monto) + (c.prima ? ' · prima' : '') + '</strong>' + (c.interes && !c.pagado ? '<span class="meta">Capital ' + F.dinero(c.capital) + ' · interés ' + F.dinero(c.interes) + (c.fianzaCuota ? ' · fianza ' + F.dinero(c.fianzaCuota) : '') + '</span>' : '') + '<span class="meta">' + (c.pagado ? (prestamo ? 'Recibida el ' : 'Pagada el ') + cortaAnio(c.pagadoEl || c.fecha) : (F.diasHasta(c.fecha) > 3 ? '' : h(F.etiquetaPlazo(c.fecha)) + ' · ') + cortaAnio(c.fecha)) + '</span></span>' +
         (c.pagado ? '<span class="ok-circulo">' + icono('check', 14, 2.6) + '</span>' : botonPagado(c)) + '</li>') +
         (x.rodante ? '<ol class="lista-cuotas">' + x.proyeccion.slice(1).map((q) => '<li class="futura"><span class="num-cuota">' + q.cuota + '</span><span class="crece"><strong>' + F.dinero(q.monto) + '</strong>' +
           (q.interes ? '<span class="meta">Capital ' + F.dinero(q.capital) + ' · interés ' + F.dinero(q.interes) + ' (calculado)</span>' : '') + '<span class="meta">' + F.corta(q.fecha) + ' ' + q.fecha.slice(0, 4) + '</span></span></li>').join('') + '</ol>' : '') +
