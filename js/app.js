@@ -879,21 +879,17 @@
   const ordenCompra = (a, b) => (b.falta > 0) - (a.falta > 0) || String(fechaDeCompra(a) || (a.proxima ? a.proxima.fecha : '9')).localeCompare(String(fechaDeCompra(b) || (b.proxima ? b.proxima.fecha : '9')));
   const tasaMV = (ea) => Math.round((Math.pow(1 + ea / 100, 1 / 12) - 1) * 10000) / 100;
   const txtTasa = (ea) => String(tasaMV(ea)).replace('.', ',') + ' % M.V. · ' + String(Math.round(ea * 100) / 100).replace('.', ',') + ' % E.A.';
+  // Fila corta de una compra: nombre y lo que falta (saldo) arriba; abajo en qué cuota va y la próxima.
+  // Fecha de compra, valor y tasa quedan en el detalle (al tocarla).
   function filaCompra(x) {
-    const p0 = x.l[0], act = x.proxima, fc = fechaDeCompra(x);
+    const act = x.proxima;
     const pct = x.cuotas ? Math.round(x.pagadas / x.cuotas * 100) : 0;
-    // Como en el extracto: el saldo que queda después de la cuota que toca.
-    const saldo = x.rodante ? (act ? Math.max(0, (Number(act.saldoCap) || 0) - (Number(act.capital) || 0)) : 0) : null;
-    const datos = [
-      fc ? F.corta(fc) + ' ' + fc.slice(0, 4) : '', x.total ? 'valor ' + F.dinero(x.total) : '',
-      act ? 'cuota ' + F.dinero(act.monto) + ' el ' + F.corta(act.fecha) : 'terminada',
-      saldo != null ? 'saldo ' + F.dinero(saldo) : (x.falta > 0 ? 'faltan ' + F.dinero(x.falta) : ''),
-      Number(p0.tasaEA) ? txtTasa(Number(p0.tasaEA)) : '',
-    ].filter(Boolean);
+    const saldo = saldoCompra(x);
+    const meta = act ? 'Cuota ' + act.cuota + ' de ' + x.cuotas + ' · ' + F.dinero(act.monto) + ' el ' + F.corta(act.fecha) : x.cuotas + ' de ' + x.cuotas + ' pagadas';
     return '<button type="button" class="fila-plan" data-accion="ver-plan" data-id="' + h(x.id) + '">' +
-      '<span class="fila-cat-cab"><span class="crece">' + h(nombreSinFecha(x)) + '</span><strong>' + (act ? 'Cuota ' + act.cuota + ' de ' + x.cuotas : x.cuotas + ' de ' + x.cuotas) + '</strong></span>' +
+      '<span class="fila-cat-cab"><span class="crece">' + h(nombreSinFecha(x)) + '</span><strong>' + (act ? F.dinero(saldo) : 'Terminada') + '</strong></span>' +
       '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' +
-      '<span class="meta">' + h(datos.join(' · ')) + '</span></button>';
+      '<span class="meta">' + h(meta) + '</span></button>';
   }
   // Lo que se debe de una compra, como en el extracto: el saldo después de la cuota que toca.
   const saldoCompra = (x) => x.rodante ? (x.proxima ? Math.max(0, (Number(x.proxima.saldoCap) || 0) - (Number(x.proxima.capital) || 0)) : 0) : x.falta;
@@ -918,9 +914,8 @@
       const f1 = fechaDeCompra(l[0]), f2 = fechaDeCompra(l[l.length - 1]);
       const abierto = ui.gruposAbiertos.has(g.k);
       return '<details class="grupo-compras" data-grupo="' + h(g.k) + '"' + (abierto ? ' open' : '') + '><summary class="fila-plan">' +
-        '<span class="fila-cat-cab"><span class="crece">' + h(nombreSinFecha(l[0])) + '</span><strong>' + l.length + ' compras</strong></span>' +
-        '<span class="meta">' + h([f1 && f2 ? (f1 === f2 ? F.corta(f1) + ' ' + f1.slice(0, 4) : 'del ' + F.corta(f1) + ' ' + f1.slice(0, 4) + ' al ' + F.corta(f2) + ' ' + f2.slice(0, 4)) : '',
-          'valor ' + F.dinero(total), 'saldo ' + F.dinero(saldo), cuotaMes ? 'cuotas ' + F.dinero(cuotaMes) + (prox ? ' el ' + F.corta(prox) : '') : ''].filter(Boolean).join(' · ')) + '</span></summary>' +
+        '<span class="fila-cat-cab"><span class="crece">' + h(nombreSinFecha(l[0])) + '</span><strong>' + F.dinero(saldo) + '</strong></span>' +
+        '<span class="meta">' + h([l.length + ' compras', cuotaMes ? 'cuotas ' + F.dinero(cuotaMes) + (prox ? ' el ' + F.corta(prox) : '') : ''].filter(Boolean).join(' · ')) + '</span></summary>' +
         '<div class="por-cat">' + l.map(fila).join('') + '</div></details>';
     }).join('');
   }
@@ -971,7 +966,10 @@
     return '<section class="bloque entidad"><div class="caja-cab sin-borde"><h2>' + h(e.nombre) + '</h2>' +
       (e.falta > 0 ? '<span class="meta">Debes ' + F.dinero(e.falta) + '</span>' : '') + '</div>' +
       '<div class="por-cat">' + (e.tj ? filaTarjeta(infoTarjeta(e.nombre)) : '') +
-      (activos.length ? listaAgrupada(activos, filaEnEntidad) : (e.tj ? '' : vacio('Sin cuotas pendientes.'))) + '</div>' +
+      // En una tarjeta con muchas compras, la lista queda plegada para que la página no sea interminable.
+      (activos.length && e.tj && activos.length > 3
+        ? '<details class="mini plegable" data-grupo="' + h('ent|' + e.nombre.toLowerCase()) + '"' + (ui.gruposAbiertos.has('ent|' + e.nombre.toLowerCase()) ? ' open' : '') + '><summary>Compras y créditos · ' + activos.length + '</summary><div class="por-cat">' + listaAgrupada(activos, filaEnEntidad) + '</div></details>'
+        : activos.length ? listaAgrupada(activos, filaEnEntidad) : (e.tj ? '' : vacio('Sin cuotas pendientes.'))) + '</div>' +
       (e.terminados.length ? '<details class="terminadas"><summary>Terminadas · ' + e.terminados.length + '</summary><div class="por-cat">' + e.terminados.map(filaEnEntidad).join('') + '</div></details>' : '') +
       '</section>';
   }
@@ -1725,11 +1723,13 @@
       : t.cuadra === true ? 'el mínimo de ' + mesTj + ' cuadra'
       : t.cuadra === false ? 'el mínimo de ' + mesTj + ' no cuadra por ' + F.dinero(Math.abs(t.dif))
         : t.cuotasMes.length ? 'falta el pago mínimo de ' + mesTj : '';
-    return '<button type="button" class="fila-plan' + (t.cuadra === false ? ' alerta' : '') + '" data-accion="ver-tarjeta" data-valor="' + h(t.nombre) + '">' +
-      '<span class="fila-cat-cab"><span class="crece">' + h(t.nombre) + '</span><strong>' + (t.cupo ? 'Disponible ' + F.dinero(t.disponible) : 'Usado ' + F.dinero(t.usado)) + '</strong></span>' +
+    const dia = Number(t.cfg && t.cfg.diaPago);
+    return '<div class="fila-tj' + (t.cuadra === false ? ' alerta' : '') + '"><button type="button" class="fila-plan" data-accion="ver-tarjeta" data-valor="' + h(t.nombre) + '">' +
+      '<span class="fila-cat-cab"><span class="crece">' + (t.cupo ? 'Cupo disponible' : 'Usado') + '</span><strong>' + F.dinero(t.cupo ? t.disponible : t.usado) + '</strong></span>' +
       (t.cupo ? '<span class="barra-cat" aria-hidden="true"><span style="width:' + pct + '%"></span></span>' : '') +
-      '<span class="meta">' + (t.cupo ? 'Cupo ' + F.dinero(t.cupo) + ' · ' : 'Sin cupo anotado · ') + 'cuotas de ' + mesTj + ' ' + F.dinero(t.sumaMes) +
-      (estado ? ' · <span class="' + (t.cuadra === false ? 't-urgente' : t.cuadra ? 't-ok' : '') + '">' + h(estado) + '</span>' : '') + '</span></button>';
+      '<span class="meta">' + (t.cupo ? 'de ' + F.dinero(t.cupo) + ' · ' : '') + 'cuotas de ' + mesTj + ' ' + F.dinero(t.sumaMes) + (dia ? ' · pagas el ' + dia : '') + '</span>' +
+      (estado ? '<span class="meta ' + (t.cuadra === false ? 't-urgente' : t.cuadra ? 't-ok' : '') + '">' + h(estado.charAt(0).toUpperCase() + estado.slice(1)) + '</span>' : '') + '</button>' +
+      (tjDe(t.nombre) ? '<a class="btn secundario chico subir-tj" href="#/tarjeta/' + encodeURIComponent(t.nombre) + '/pegar">Subir extracto</a>' : '') + '</div>';
   }
   // Lo que toca pagar de la tarjeta este mes, según el extracto.
   function pagoMesTj(t) {
@@ -1779,17 +1779,18 @@
       '<p class="resumen-total">' + F.dinero(t.cupo ? t.disponible : t.usado) + '</p>' +
       (t.cupo ? '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cupo usado"><div style="width:' + pct + '%"></div></div>' : '') +
       '<p class="resumen-pie">' + (t.cupo ? 'Usado ' + F.dinero(t.usado) : 'Toca Editar y anota el cupo para ver cuánto te queda') + (Number(t.cfg.diaPago) ? ' · pagas el ' + Number(t.cfg.diaPago) + ' de cada mes' : '') + '</p></section>' +
+      '<a class="btn ancho subir-extracto" href="#/tarjeta/' + enc + '/pegar">Subir extracto o pegar compras</a>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Extracto de ' + h(textoMes(t.mes)) + '</h2>' +
       '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
       '<button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="1" aria-label="Mes siguiente">' + icono('der', 20) + '</button></div></div>' +
-      (t.cuotasMes.length ? '<ul class="lista-tj">' + t.cuotasMes.map((c) => '<li' + (c.pagado ? ' class="hecha"' : '') + '><button type="button" class="crece" data-accion="ver-plan" data-id="' + h(c.plan) + '"><span>' + h(c.planNombre) + '</span><span class="meta">Cuota ' + c.cuota + ' de ' + c.cuotas + ' · ' + (c.pagado ? 'pagada' : F.corta(c.fecha)) + '</span></button><strong>' + F.dinero(c.monto) + '</strong></li>').join('') +
-        '<li class="destacada"><span class="crece">Suma de tus cuotas</span><strong>' + F.dinero(t.sumaMes) + '</strong></li></ul>' : t.minimo ? '' : vacio('No tienes cuotas aquí en ' + textoMes(t.mes).toLowerCase() + '.')) +
+      (t.cuotasMes.length ? (t.cuotasMes.length > 6 ? '<details class="mini plegable" data-grupo="' + h('tjmes|' + t.nombre.toLowerCase()) + '"' + (ui.gruposAbiertos.has('tjmes|' + t.nombre.toLowerCase()) ? ' open' : '') + '><summary>Tus cuotas de ' + h(F.MESES[Number(t.mes.slice(5)) - 1]) + ' · ' + t.cuotasMes.length + ' · ' + F.dinero(t.sumaMes) + '</summary>' : '') + '<ul class="lista-tj">' + t.cuotasMes.map((c) => '<li' + (c.pagado ? ' class="hecha"' : '') + '><button type="button" class="crece" data-accion="ver-plan" data-id="' + h(c.plan) + '"><span>' + h(c.planNombre) + '</span><span class="meta">Cuota ' + c.cuota + ' de ' + c.cuotas + ' · ' + (c.pagado ? 'pagada' : F.corta(c.fecha)) + '</span></button><strong>' + F.dinero(c.monto) + '</strong></li>').join('') +
+        '<li class="destacada"><span class="crece">Suma de tus cuotas</span><strong>' + F.dinero(t.sumaMes) + '</strong></li></ul>' + (t.cuotasMes.length > 6 ? '</details>' : '') : t.minimo ? '' : vacio('No tienes cuotas aquí en ' + textoMes(t.mes).toLowerCase() + '.')) +
       '<form id="form-minimo" class="formulario fila-minimo" novalidate><input type="hidden" name="tarjeta" value="' + h(t.nombre) + '"><input type="hidden" name="mes" value="' + t.mes + '">' +
       '<div class="campo-grupo crece"><label class="lbl" for="tj-minimo">Pago mínimo del extracto</label><input id="tj-minimo" name="minimo" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(t.minimo)) + '" placeholder="$ 0"></div>' +
       '<div class="campo-grupo crece"><label class="lbl" for="tj-total">Pago total <span class="suave">(opcional)</span></label><input id="tj-total" name="total" class="campo" inputmode="numeric" autocomplete="off" data-dinero="1" value="' + h(fmt(t.total)) + '" placeholder="$ 0"></div>' +
       '<button type="submit" class="btn secundario">Guardar</button></form>' + pagoMesTj(t) + res + '</section>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Compras y créditos</h2><a href="#/plan/nuevo/compra" data-accion="compra-tj" data-valor="' + h(t.nombre) + '">+ Agregar</a></div>' +
-      '<a class="btn secundario ancho" href="#/tarjeta/' + enc + '/pegar">Pegar lista de compras</a>' +
+      
       '<div class="por-cat">' + (activas.length ? listaAgrupada(activas, filaEnCupo) : vacio('No tienes compras ni créditos pendientes aquí.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaEnCupo).join('') + '</div></details>' : '') +
       '</section></div>';
@@ -2025,7 +2026,7 @@
   function vistaLote(nombre) {
     if (!tjDe(nombre) && !tarjetasUsadas().some((n) => mismaTj(n, nombre))) return vacioNoEncontrado('#/deudas');
     const cfg = tjDe(nombre) || { nombre };
-    return '<div class="pagina form">' + cabForm('Pegar compras', '#/tarjeta/' + encodeURIComponent(nombre)) +
+    return '<div class="pagina form">' + cabForm('Subir extracto o pegar compras', '#/tarjeta/' + encodeURIComponent(nombre)) +
       '<form id="form-lote" class="formulario" novalidate><input type="hidden" name="tarjeta" value="' + h(nombre) + '">' +
       '<p class="ayuda">Pega o escribe una compra por línea con su fecha, su valor y sus cuotas, como salen en la app del banco. Ejemplo:<br><code>19/06/2026; Compra nacional; 29.930; 30</code><br><code>Junio 09 · Mercado · $ 284.000 · 30 cuotas</code></p>' +
       '<div class="subir-ext"><label class="btn secundario ancho" for="lt-archivo">' + icono('arriba', 18) + ' Subir extracto (PDF)</label><input id="lt-archivo" type="file" accept="application/pdf,.pdf,.txt,.csv,text/plain,text/csv" class="oculto">' +

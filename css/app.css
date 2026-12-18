@@ -930,3 +930,10 @@ details.plegable .fila-cat { background: var(--fondo); }
 .lado-prox .quien svg { vertical-align: -2px; margin-left: 2px; }
 .lado-prox.repone .btn { height: auto; min-height: 34px; padding: 6px 8px; line-height: 1.2; }
 .lado-prox .marca { margin: 6px 0 0; }
+/* Tarjetas en Mis deudas (v51): cupo con botón de extracto a la vista; compras plegadas. */
+.fila-tj { display: flex; flex-direction: column; gap: 0; background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; overflow: hidden; }
+.fila-tj > .fila-plan { border: 0; border-radius: 0; width: 100%; }
+.fila-tj.alerta { border-color: var(--urgente); }
+.fila-tj .subir-tj { margin: 0 14px 12px; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
+.fila-tj .meta + .meta { margin-top: 2px; }
+.subir-extracto { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
