@@ -2071,6 +2071,15 @@
         // Lo que se creó antes con este mismo ticket, cuando cada fila quedaba como una compra de 1 cuota ("1", "2"…).
         x.malas = comprasDeTarjeta(nombre).filter((p) => Number(p.l[0].cuotas) === 1 && /^\d{1,3}$/.test(String(p.l[0].planNombre || '').trim()) &&
           pl.filasSueltas.some((r) => String(r.n) === String(p.l[0].planNombre).trim() && r.fecha === p.l[0].fechaCompra && r.valor === Number(p.l[0].planTotal)));
+        // La misma compra ya anotada a mano (mismas cuotas, fechas y valores): no se duplica, se le agrega el desglose.
+        const malasIds = new Set(x.malas.map((m) => m.id));
+        const candidatas = comprasDeTarjeta(nombre).concat(planes('deuda').filter((p) => mismaTj(p.l[0].contraparte, nombre)));
+        const igual = candidatas.find((p) => !malasIds.has(p.id) && p.l.length === pl.cuotas.length &&
+          p.l.slice().sort((a, b) => a.cuota - b.cuota).every((c, i) => fechaBase(c) === pl.cuotas[i].fecha && Math.abs(Number(c.monto) - pl.cuotas[i].monto) <= 2));
+        if (igual) {
+          const falta = igual.l.some((c) => Number(c.capital) !== pl.cuotas[Number(c.cuota) - 1].capital || Number(c.interes) !== pl.cuotas[Number(c.cuota) - 1].interes);
+          return Object.assign(x, { completa: falta ? igual : null, repetida: !falta, existente: igual, actualiza: false });
+        }
       }
       const ya = comprasDeTarjeta(nombre).find((p) => !usadas.has(p.id) && p.l[0].fechaCompra === x.fecha && Number(p.l[0].planTotal) === x.valor);
       if (ya) usadas.add(ya.id);
@@ -2078,9 +2087,9 @@
       // Un extracto más viejo que lo que ya marcaste no echa para atrás las cuotas.
       return Object.assign(x, { repetida: !!ya, existente: ya || null, actualiza });
     });
-    const buenas = filas.filter((x) => !x.error && !x.repetida);
+    const buenas = filas.filter((x) => !x.error && !x.repetida && !x.completa);
     const malas = [].concat(...filas.filter((x) => x.malas && !x.error).map((x) => x.malas));
-    return { nombre, cfg, tasa, filas, buenas, cambios: filas.filter((x) => x.actualiza), malas };
+    return { nombre, cfg, tasa, filas, buenas, cambios: filas.filter((x) => x.actualiza || x.completa), malas };
   }
   function mostrarLote() {
     const f = document.getElementById('form-lote');
@@ -2094,6 +2103,7 @@
     let total = 0, pendiente = 0, cuotaMes = 0;
     const mes = hoy.slice(0, 7);
     const li = d.filas.map((x) => {
+      if (x.completa) return '<li><span class="crece"><span>' + h(x.completa.nombre) + ' · ' + x.cuotas + ' cuotas</span><span class="meta">Ya la tenías anotada: no se duplica, se le agrega el capital, el interés y el aval de cada cuota</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
       if (x.actualiza) return '<li><span class="crece"><span>' + h(x.desc) + ' · ' + F.corta(x.fecha) + ' ' + x.fecha.slice(0, 4) + '</span><span class="meta">Ya está: se pone al día en la cuota ' + x.cuotaActual + ' de ' + x.cuotas + '</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
       if (x.error || x.repetida) return '<li class="mal"><span class="crece"><span>Línea ' + x.linea + ': ' + h(x.texto) + '</span><span class="meta">' + (x.repetida ? 'Ya está en la app, no se vuelve a crear' : 'No entendí la ' + (x.error === 'sin fecha' ? 'fecha' : x.error === 'sin valor' ? 'el valor' : 'cantidad de cuotas')) + '</span></span></li>';
       const p = planLote(x, d.cfg, d.tasa);
@@ -2110,14 +2120,14 @@
     prev.innerHTML = '<ul class="lista-tj">' + li + '</ul>' +
       (d.malas.length ? '<p class="aviso-tj">Antes este ticket quedó como ' + d.malas.length + ' compras sueltas ("1", "2"…). Se borran y queda la compra con sus cuotas.</p>' : '') +
       (d.buenas.length ? '<p class="ayuda-campo">' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + ' por ' + F.dinero(total) + ' · saldo pendiente ' + F.dinero(pendiente) + ' · cuotas de este mes ' + F.dinero(cuotaMes) + '</p>' : '');
-    btn.disabled = !d.buenas.length && !d.cambios.length && !conExt;
-    btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + (d.cambios.length ? ' y poner al día ' + d.cambios.length : '') : d.cambios.length ? 'Poner al día ' + d.cambios.length + (d.cambios.length === 1 ? ' compra' : ' compras') : conExt ? 'Guardar datos del extracto' : 'Crear compras';
+    btn.disabled = !d.buenas.length && !d.cambios.length && !d.malas.length && !conExt;
+    btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + (d.cambios.length ? ' y poner al día ' + d.cambios.length : '') : d.cambios.length ? 'Poner al día ' + d.cambios.length + (d.cambios.length === 1 ? ' compra' : ' compras') : d.malas.length ? 'Borrar ' + d.malas.length + ' compras sueltas' : conExt ? 'Guardar datos del extracto' : 'Crear compras';
   }
   function guardarLote(f, fd, err) {
     const d = datosLote(f);
     const minExt = F.leerMonto(fd.get('minExt')), cupoExt = F.leerMonto(fd.get('cupoExt')), fext = String(fd.get('fext') || '');
     const usarExt = !!fd.get('guardarExt') && (minExt || cupoExt);
-    if (!d.buenas.length && !d.cambios.length && !usarExt) { err.textContent = 'No hay compras nuevas para crear.'; return; }
+    if (!d.buenas.length && !d.cambios.length && !d.malas.length && !usarExt) { err.textContent = 'No hay compras nuevas para crear.'; return; }
     if (d.tasa < 0 || d.tasa > 200) { err.textContent = 'Revisa la tasa E.A.'; return; }
     // Lo que se escribió de la tarjeta (tasa, día de pago y corte) queda guardado para la próxima vez.
     const cfg = Object.assign({}, tjDe(d.nombre) || { nombre: d.nombre }, { diaPago: d.cfg.diaPago, diaCorte: d.cfg.diaCorte, tasaEA: d.tasa });
@@ -2142,6 +2152,11 @@
       });
     };
     d.cambios.forEach((x) => {
+      if (x.completa) {
+        // Se conserva lo que anotaste (nombre, pagadas); solo se agrega el desglose de cada cuota.
+        x.completa.l.forEach((c) => { const q = x.detalle[Number(c.cuota) - 1]; if (q) docs.push(Object.assign({}, c, { capital: q.capital, interes: q.interes, fianzaCuota: q.fianza, fechaCompra: c.fechaCompra || x.fecha, planTotal: Number(c.planTotal) || x.valor })); });
+        return;
+      }
       const act = x.existente.proxima;
       const p = planLote(x, d.cfg, d.tasa);
       // Si el extracto es más viejo que lo que ya marcaste, solo se corrige el nombre.
@@ -2180,7 +2195,7 @@
     if (usarExt && fext) ui.tjMes = { nombre: cfg.nombre, mes: fext.slice(0, 7) };
     if (usarExt && minExt && fext) sincronizarAjusteTj(cfg.nombre, fext.slice(0, 7));
     volverTras('#/tarjeta/' + encodeURIComponent(cfg.nombre));
-    toast(d.buenas.length || d.cambios.length ? [d.buenas.length ? d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas') : '', d.cambios.length ? d.cambios.length + ' puestas al día' : ''].filter(Boolean).join(' y ') : 'Datos del extracto guardados');
+    toast(!d.buenas.length && !d.cambios.length && d.malas.length ? d.malas.length + ' compras sueltas borradas' : d.buenas.length || d.cambios.length ? [d.buenas.length ? d.buenas.length + (d.buenas.length === 1 ? ' compra creada' : ' compras creadas') : '', d.cambios.length ? d.cambios.length + ' puestas al día' : ''].filter(Boolean).join(' y ') : 'Datos del extracto guardados');
   }
 
   // ---------- Leer el extracto (PDF o texto) en el navegador ----------

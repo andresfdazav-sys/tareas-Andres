@@ -10,8 +10,13 @@
   const RE_FECHA = /\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b|\b(\d{4})-(\d{1,2})-(\d{1,2})\b/;
   // Montos con puntos de miles (105.214) o con "$"; también números sueltos de 3 o más cifras.
   const RE_MONTO = /\$?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\$\s*\d+(?:,\d{1,2})?|\b\d{3,}\b/g;
+  // "19/ene/2027", "19-ene-2027" o "19 de enero de 2027" (Sistecrédito).
+  const RE_FECHA_MES = /\b(\d{1,2})(?:\s*[/-]\s*|\s+de\s+|\s+)(ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[a-záéíóú]*\.?(?:\s*[/-]\s*|\s+de\s+|\s+)(\d{4})\b/i;
+  const MESES = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12 };
   const dos = (n) => (n < 10 ? '0' : '') + n;
   function fechaDe(txt) {
+    const mm = String(txt).match(RE_FECHA_MES);
+    if (mm && +mm[1] >= 1 && +mm[1] <= 31) return { iso: mm[3] + '-' + dos(MESES[mm[2].toLowerCase()]) + '-' + dos(+mm[1]), t: mm[0] };
     const m = String(txt).match(RE_FECHA);
     if (!m) return null;
     const a = m[3] ? +m[3] : +m[4], me = m[3] ? +m[2] : +m[5], d = m[3] ? +m[1] : +m[6];
@@ -26,8 +31,10 @@
     for (let i = 0; i < lineas.length; i++) {
       const m = lineas[i].match(re);
       if (!m) continue;
-      const resto = lineas[i].slice(m.index + m[0].length);
-      if (tipo === 'fecha') { const f = fechaDe(resto); if (f) return f.iso; } else { const v = montos(resto); if (v.length) return v[0]; }
+      // El valor va en la misma línea o, en documentos a dos columnas, en la de abajo.
+      for (const t of [lineas[i].slice(m.index + m[0].length), lineas[i + 1] || '']) {
+        if (tipo === 'fecha') { const f = fechaDe(t); if (f) return f.iso; } else { const v = montos(t.replace(/\d{1,3}(?:[.,]\d{1,2})?\s*%/g, ' ')); if (v.length) return v[0]; }
+      }
     }
     return tipo === 'fecha' ? '' : 0;
   }
@@ -35,7 +42,8 @@
   // Nombre de la tienda: una de las primeras líneas con letras, sin ":" ni números largos.
   // Se prefiere el nombre del almacén al de la razón social ("S.A.", "S.A.S.", "Ltda").
   function nombreTienda(lineas) {
-    const cand = lineas.slice(0, 8).map((l) => l.trim()).filter((l) => /[a-záéíóúñ]{3,}/i.test(l) && !/[:@#]/.test(l) && !/\d{5,}/.test(l.replace(/[.\s]/g, '')) && !/^(tel|nit|cra|calle|carrera|cl|av|direcci)/i.test(l) && l.length <= 60);
+    const fin = lineas.findIndex((l) => /\b(hola|estimad|cliente|cr[eé]dito|resumen|deudor)\b/i.test(l));
+    const cand = lineas.slice(0, fin < 0 ? 8 : Math.min(8, fin)).filter((l) => !/\b(firmado|documento|p[aá]gina)\b/i.test(l)).map((l) => l.trim()).filter((l) => /[a-záéíóúñ]{3,}/i.test(l) && !/[:@#]/.test(l) && !/\d{5,}/.test(l.replace(/[.\s]/g, '')) && !/^(tel|nit|cra|calle|carrera|cl|av|direcci)/i.test(l) && l.length <= 60);
     const sinRazon = cand.find((l) => !/\b(s\.?\s?a\.?(\s?s\.?)?|ltda\.?|e\.?s\.?p\.?)\s*$/i.test(l));
     return (sinRazon || cand[0] || '').replace(/\s+/g, ' ').slice(0, 40).trim();
   }
@@ -45,7 +53,7 @@
     lineas = (lineas || []).map((l) => String(l || ''));
     const filas = [];
     lineas.forEach((l, i) => {
-      const m = l.match(/^\s*#?\s*(\d{1,3})[.)]?\s+(.+)$/);
+      const m = l.match(/^\s*(?:cuota\s*)?(?:n[oº°.]*\s*)?#?\s*(\d{1,3})[.)]?\s+(.+)$/i);
       if (!m || /\b\d{1,3}\s*\/\s*\d{1,3}\b(?!\s*\/)/.test(m[2].replace(RE_FECHA, ' '))) return;
       const f = fechaDe(m[2]);
       if (!f) return;
@@ -63,14 +71,19 @@
       const l = porN[n];
       const sola = l.find((f) => f.v.length === 1); // "# Valor Corte"
       const det = l.find((f) => f.v.length >= 2); // "# Fecha Cap. Int. Aval Iva"
-      const suma = det ? det.v.reduce((s, x) => s + x, 0) : 0;
+      // Si la última columna es el total de la cuota (suma de las demás), no se cuenta dos veces.
+      let partes = det ? det.v : [];
+      const sinUlt = partes.slice(0, -1).reduce((s, x) => s + x, 0);
+      const ultEsTotal = partes.length >= 3 && Math.abs(sinUlt - partes[partes.length - 1]) <= 2;
+      const suma = ultEsTotal ? partes[partes.length - 1] : partes.reduce((s, x) => s + x, 0);
+      if (ultEsTotal) partes = partes.slice(0, -1);
       const valor = sola ? sola.v[0] : suma;
-      const capital = det ? det.v[0] : 0, interes = det && det.v.length > 1 ? det.v[1] : 0;
+      const capital = det ? partes[0] : 0, interes = det && partes.length > 1 ? partes[1] : 0;
       cuotas.push({ n, fecha: (det || sola).fecha, monto: valor, capital, interes, fianza: det ? Math.max(0, valor - capital - interes) : 0 });
     }
     for (let k = 1; k < N; k++) if (cuotas[k].fecha <= cuotas[k - 1].fecha) return null;
     const capitalTotal = cuotas.reduce((s, c) => s + c.capital, 0);
-    const valor = etiqueta(lineas, /valor\s+(del\s+)?(cr[eé]dito|compra|financiad[oa]|desembolso|venta)/i, 'monto') || capitalTotal || cuotas.reduce((s, c) => s + c.monto, 0);
+    const valor = etiqueta(lineas, /valor\s+(del\s+)?(cr[eé]dito|compra|financiad[oa]|desembolso|venta|capital)/i, 'monto') || capitalTotal || cuotas.reduce((s, c) => s + c.monto, 0);
     const f1 = cuotas[0].fecha.split('-').map(Number);
     const unMesAntes = f1[1] === 1 ? (f1[0] - 1) + '-12-' + dos(f1[2]) : f1[0] + '-' + dos(f1[1] - 1) + '-' + dos(f1[2]);
     const fecha = etiqueta(lineas, /fecha\s+(del\s+)?(cr[eé]dito|compra|desembolso|venta|transacci[oó]n)/i, 'fecha') || unMesAntes;
