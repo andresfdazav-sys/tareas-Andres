@@ -641,7 +641,7 @@ img, svg, video { max-width: 100%; }
 .selects-busqueda .campo.select, #cat-buscar { width: 100%; min-width: 0; }
 .pie-busqueda { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
 .pie-busqueda .meta { font-size: 13px; color: var(--suave); }
-.pie-busqueda .enlace, .caja-postergado .enlace { border: 0; background: none; padding: 0; color: var(--primario); font-size: 14px; font-weight: 500; cursor: pointer; min-height: 36px; }
+.pie-busqueda .enlace, .caja-postergado .enlace, .cuadre-tj .enlace { border: 0; background: none; padding: 0; color: var(--primario); font-size: 14px; font-weight: 500; cursor: pointer; min-height: 36px; }
 .btn.chico { height: 36px; padding: 0 14px; font-size: 13px; border-radius: 10px; }
 .pie-busqueda .btn.chico { margin-left: auto; }
 .cab-escritorio + .pie-busqueda { margin-bottom: 12px; }
@@ -937,3 +937,8 @@ details.plegable .fila-cat { background: var(--fondo); }
 .fila-tj .subir-tj { margin: 0 14px 12px; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
 .fila-tj .meta + .meta { margin-top: 2px; }
 .subir-extracto { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
+/* Cuadre del cupo con la entidad */
+.cuadre-tj { margin: 12px 0; }
+.cuadre-tj .h-sub { margin: 6px 0 0; font-size: 15px; }
+.cuadre-tj .aviso-tj { margin: 0; }
+.cuadre-tj .meta.t-urgente { color: var(--urgente-texto); font-weight: 600; }

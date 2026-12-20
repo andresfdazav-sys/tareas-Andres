@@ -1690,6 +1690,9 @@
     .concat(planes('deuda').filter((x) => (x.l[0].cupo != null || tjDe(nombre)) && mismaTj(cupoDe(x.l[0]), nombre)));
   // Lo que una compra ocupa del cupo: el capital pendiente si tiene intereses; si no, lo que falta de las cuotas.
   function usadoCompra(x) {
+    // Crédito pegado del portal: el saldo que da la entidad (sin los intereses de las cuotas que faltan).
+    const se = Number(x.l[0].saldoEntidad) || 0;
+    if (se) return Math.min(se, x.falta);
     const f = Number(x.l[0].tasaEA) ? finanzasPlan(x) : null;
     if (f && f.tieneInt) return f.capitalPendiente;
     // Cuotas con su capital ya dado (ticket de la tienda): del cupo solo se ocupa el capital.
@@ -1717,11 +1720,16 @@
     const capMes = cuotasMes.reduce((s2, c) => s2 + (Number(c.capital) || (Number(c.interes) ? 0 : Number(c.monto) || 0)), 0);
     const porCapital = !!(minimo && capExt);
     const dif = !minimo ? 0 : porCapital ? capExt - capMes : minimo - cargos - sumaMes;
-    const usado = compras.filter((x) => x.falta > 0).reduce((s2, x) => s2 + usadoCompra(x), 0);
+    const usadoApp = compras.filter((x) => x.falta > 0).reduce((s2, x) => s2 + usadoCompra(x), 0);
     const cupo = Number(cfg.cupo) || 0;
+    // Ajuste con la entidad: el disponible que dice el portal manda. La diferencia con lo que la app contaba
+    // ese día queda fija; las compras y pagos que anotes después mueven el disponible desde ahí.
+    const cq = cfg.cuadre && cupo ? cfg.cuadre : null;
+    const ajuste = cq ? Math.round(cupo - Number(cq.disponible) - Number(cq.usadoApp)) : 0;
+    const usado = Math.max(0, usadoApp + ajuste);
     return {
       nombre: cfg.nombre || nombre, cfg, compras, mes, cuotasMes, sumaMes, minimo, total, dif, porCapital, capExt, intExt, cargos, capMes,
-      cuadra: minimo ? Math.abs(dif) <= TOLERANCIA_MINIMO : null, usado, cupo, disponible: cupo ? cupo - usado : null,
+      cuadra: minimo ? Math.abs(dif) <= TOLERANCIA_MINIMO : null, usado, usadoApp, ajuste, cuadre: cq, cupo, disponible: cupo ? cupo - usado : null,
     };
   }
   const textoMes = (mes) => { const [a, m] = mes.split('-').map(Number); return F.mesAnio(a, m - 1); };
@@ -1790,6 +1798,7 @@
       '<p class="resumen-total">' + F.dinero(t.cupo ? t.disponible : t.usado) + '</p>' +
       (t.cupo ? '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Cupo usado"><div style="width:' + pct + '%"></div></div>' : '') +
       '<p class="resumen-pie">' + (t.cupo ? 'Usado ' + F.dinero(t.usado) : 'Toca Editar y anota el cupo para ver cuánto te queda') + (Number(t.cfg.diaPago) ? ' · pagas el ' + Number(t.cfg.diaPago) + ' de cada mes' : '') + '</p></section>' +
+      (t.cupo ? cuadreTarjeta(t) : '') +
       '<a class="btn ancho subir-extracto" href="#/tarjeta/' + enc + '/pegar">Subir extracto o pegar compras</a>' +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>Extracto de ' + h(textoMes(t.mes)) + '</h2>' +
       '<div class="mes-nav"><button type="button" class="btn-icono plano" data-accion="mes-tj" data-id="' + h(t.nombre) + '" data-mes="' + t.mes + '" data-valor="-1" aria-label="Mes anterior">' + icono('izq', 20) + '</button>' +
@@ -1805,6 +1814,37 @@
       '<div class="por-cat">' + (activas.length ? listaAgrupada(activas, filaEnCupo) : vacio('No tienes compras ni créditos pendientes aquí.')) + '</div>' +
       (terminadas.length ? '<details class="terminadas"><summary>Terminadas · ' + terminadas.length + '</summary><div class="por-cat">' + terminadas.map(filaEnCupo).join('') + '</div></details>' : '') +
       '</section></div>';
+  }
+  // Cuadrar el cupo con lo que dice la entidad, y lo que la app cuenta como usado (para encontrar lo que sobra o falta).
+  function cuadreTarjeta(t) {
+    const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
+    const cq = t.cuadre;
+    const items = t.compras.filter((x) => x.falta > 0).map((x) => ({ x, v: usadoCompra(x) })).filter((r) => r.v > 0).sort((a, b) => b.v - a.v);
+    // La misma compra anotada dos veces (mismo nombre, fecha de compra y valor) es lo que más descuadra.
+    const clave = (x) => [String(x.nombre || '').toLowerCase().trim(), fechaDeCompra(x) || '', Number(x.l[0].planTotal) || 0, x.cuotas].join('|');
+    const veces = {};
+    items.forEach((r) => { veces[clave(r.x)] = (veces[clave(r.x)] || 0) + 1; });
+    const aviso = cq ? (Math.abs(t.ajuste) <= TOLERANCIA_MINIMO
+      ? '<p class="aviso-tj ok">' + icono('check', 16, 2.6) + '<span>Cuadra con ' + h(t.nombre) + ' (' + F.corta(cq.fecha) + ').</span></p>'
+      : '<p class="aviso-tj">Ajustado con lo que dice ' + h(t.nombre) + ' el ' + F.corta(cq.fecha) + ': la app contaba ' + F.dinero(Math.abs(t.ajuste)) + (t.ajuste < 0 ? ' más' : ' menos') + ' de usado. ' +
+        (t.ajuste < 0 ? 'Puede sobrar una compra (repetida o ya pagada) o una cuota que no marcaste.' : 'Puede faltar una compra o un cargo.') + ' Revisa la lista de abajo; si corriges algo, vuelve a escribir el disponible.</p>') : '';
+    return '<details class="intereses cuadre-tj"' + (cq && Math.abs(t.ajuste) > TOLERANCIA_MINIMO ? ' open' : '') + '><summary>' + (cq ? 'Cuadre con ' + h(t.nombre) : '¿No cuadra con ' + h(t.nombre) + '?') + '</summary>' + aviso +
+      '<form id="form-cuadre" class="formulario fila-minimo" novalidate><input type="hidden" name="tarjeta" value="' + h(t.nombre) + '">' +
+      '<div class="campo-grupo crece"><label class="lbl" for="tj-disp">Disponible que te muestra ' + h(t.nombre) + '</label><input id="tj-disp" name="disponible" class="campo" inputmode="decimal" autocomplete="off" value="' + h(cq ? fmt(cq.disponible) : '') + '" placeholder="$ 0"></div>' +
+      '<button type="submit" class="btn secundario">Cuadrar</button></form>' +
+      (cq ? '<p class="ayuda-campo">Sin el ajuste, la app calcula ' + F.dinero(t.cupo - t.usadoApp) + ' disponible. <button type="button" class="enlace" data-accion="quitar-cuadre" data-valor="' + h(t.nombre) + '">Quitar ajuste</button></p>' : '<p class="ayuda-campo">Escríbelo como sale en la app o el portal de la entidad. Desde ahí la app sigue con tus compras y pagos.</p>') +
+      (items.length ? '<h3 class="h-sub">Lo que la app cuenta como usado</h3><ul class="lista-tj">' + items.map((r) => '<li><button type="button" class="crece" data-accion="ver-plan" data-id="' + h(r.x.id) + '"><span>' + h(r.x.nombre || r.x.contraparte) + '</span><span class="meta">' + (r.x.l[0].saldoEntidad ? 'saldo de la entidad' : r.v !== r.x.falta ? 'capital que falta' : 'cuotas que faltan') + (fechaDeCompra(r.x) ? ' · compra del ' + F.corta(fechaDeCompra(r.x)) + ' ' + fechaDeCompra(r.x).slice(0, 4) : '') + '</span>' + (veces[clave(r.x)] > 1 ? '<span class="meta t-urgente">Parece repetida: está ' + veces[clave(r.x)] + ' veces</span>' : '') + '</button><strong>' + F.dinero(r.v) + '</strong></li>').join('') +
+        '<li class="destacada"><span class="crece">Total que cuenta la app</span><strong>' + F.dinero(t.usadoApp) + '</strong></li></ul>' : '') + '</details>';
+  }
+  function guardarCuadre(fd) {
+    const nombre = String(fd.get('tarjeta') || '');
+    const disponible = Math.round(Number(String(fd.get('disponible') || '').replace(/\./g, '').replace(',', '.').replace(/[^\d.]/g, '')) || 0);
+    const cfg = Object.assign({ nombre }, tjDe(nombre) || {});
+    if (!disponible) delete cfg.cuadre;
+    else cfg.cuadre = { disponible, fecha: F.hoyIso(), usadoApp: infoTarjeta(nombre).usadoApp };
+    S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, nombre)).concat([cfg]));
+    const t = infoTarjeta(nombre);
+    toast(!disponible ? 'Ajuste quitado' : Math.abs(t.ajuste) <= TOLERANCIA_MINIMO ? 'Cuadra con ' + nombre : 'Listo: disponible ' + F.dinero(t.disponible));
   }
   // Dentro de un cupo, un crédito se nombra por lo que compraste (Tripleten), no por la entidad (Addi).
   const filaEnCupo = (x) => filaPlan(x.tipo === 'deuda' && x.nombre && !/^Préstamo de /.test(x.nombre) ? Object.assign({}, x, { contraparte: x.nombre }) : x);
@@ -3583,6 +3623,7 @@
       case 'ver-tarjeta': location.hash = '#/tarjeta/' + encodeURIComponent(valor); break;
       case 'mes-tj': { const [a2, m2] = el.getAttribute('data-mes').split('-').map(Number); const d = new Date(a2, m2 - 1 + Number(valor), 1); ui.tjMes = { nombre: id, mes: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') }; render(); break; }
       case 'compra-tj': ui.tjPre = valor; location.hash = '#/plan/nuevo/compra'; break;
+      case 'quitar-cuadre': { const fd = new FormData(); fd.set('tarjeta', valor); fd.set('disponible', ''); guardarCuadre(fd); break; }
       case 'borrar-tj': if (confirmarBorrado(el)) { S.guardarTarjetas(tjConfig().filter((t) => !mismaTj(t.nombre, valor))); volverTras('#/deudas', '#/tarjeta/' + encodeURIComponent(valor)); toast('Cupo quitado'); } break;
       case 'borrar-plan': if (confirmarBorrado(el)) {
         todos().filter((x) => x.vinculo === id).forEach((x) => S.upsert('pago', Object.assign({}, x, { vinculo: '' })));
@@ -3819,6 +3860,8 @@
       guardarLote(f, fd, err);
     } else if (formId === 'form-minimo') {
       guardarMinimo(fd);
+    } else if (formId === 'form-cuadre') {
+      guardarCuadre(fd);
     } else if (formId === 'form-ajustes') {
       const q = [Number(fd.get('q1')), Number(fd.get('q2'))].filter((x) => x >= 1 && x <= 31);
       if (Number(fd.get('q1')) && !q.includes(Number(fd.get('q1')))) { err.textContent = 'La quincena debe ser un día entre 1 y 31.'; return; }
