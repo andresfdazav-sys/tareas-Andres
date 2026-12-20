@@ -950,3 +950,9 @@ details.plegable .fila-cat { background: var(--fondo); }
 .btn-copiar { flex: none; padding: 3px 10px; border: 1px solid var(--borde, rgba(127,127,127,.35)); border-radius: 999px; background: transparent; color: var(--primario); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .dialogo .referencia { margin: 0 0 10px; }
 .por-confirmar { color: var(--suave); font-weight: 600; font-size: .8em; }
+
+/* Seis pestañas (con Deudas): en celulares angostos la letra baja un poco para que "Calendario" quepa. */
+@media (max-width: 360px) {
+  .barra-pestanas { padding-left: 0; padding-right: 0; }
+  .pestana { font-size: 10px; letter-spacing: -0.2px; }
+}
