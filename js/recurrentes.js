@@ -58,6 +58,7 @@
     };
     if (p.montoBase) n.montoBase = Number(p.montoBase);
     if (p.notas) n.notas = p.notas;
+    if (p.referencia) n.referencia = p.referencia;
     if (p.hasta) n.hasta = p.hasta;
     if (p.fechaCargo) {
       var meses = (recPartes(fecha)[0] - recPartes(recBase(p))[0]) * 12 + recPartes(fecha)[1] - recPartes(recBase(p))[1];

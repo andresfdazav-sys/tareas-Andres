@@ -42,7 +42,7 @@ var CONFIG = {
 
 var COLUMNAS = {
   tarea: ['id', 'titulo', 'tema', 'inicio', 'entrega', 'prioridad', 'estado', 'avisar', 'notas', 'hechaEl', 'actualizado', 'subtareas', 'seguimientos'],
-  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria', 'fechaCargo', 'diaCargo', 'variable', 'montoBase', 'tipo', 'plan', 'planNombre', 'contraparte', 'cuota', 'cuotas', 'planTotal', 'planTipo', 'paraPersona', 'vinculo', 'tasaEA', 'saldoInt', 'fianza', 'capital', 'interes', 'fianzaCuota', 'capPag0', 'intPag0', 'fiaPag0'],
+  pago: ['id', 'serie', 'concepto', 'monto', 'fecha', 'dia', 'recurrente', 'pagado', 'pagadoEl', 'avisos', 'actualizado', 'categoria', 'fechaCargo', 'diaCargo', 'variable', 'montoBase', 'tipo', 'plan', 'planNombre', 'contraparte', 'cuota', 'cuotas', 'planTotal', 'planTipo', 'paraPersona', 'vinculo', 'tasaEA', 'saldoInt', 'fianza', 'capital', 'interes', 'fianzaCuota', 'capPag0', 'intPag0', 'fiaPag0', 'referencia'],
 };
 var HOJAS = { tarea: 'Tareas', pago: 'Pagos' };
 var COLECCIONES = { tarea: 'tareas', pago: 'pagos' };
@@ -398,8 +398,8 @@ function armarCorreo(av, hoy, urlApp) {
         linea = 'Te paga ' + it.contraparte + ' · ' + dinero_(it.monto);
         detalle = 'Préstamo' + (it.planNombre && it.planNombre !== it.contraparte ? ' · ' + it.planNombre : '') + ' · cuota ' + it.cuota + ' de ' + it.cuotas + ' · ' + fechaLarga_(String(it.fecha).slice(0, 10)) + (a.d < 0 ? ' · atrasada ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
       } else if (a.tipo === 'pago') {
-        linea = it.concepto + ' · ' + (it.variable === true ? '≈ ' : '') + dinero_(it.monto);
-        detalle = 'Pago' + (it.categoria ? ' · ' + it.categoria : '') + ' · límite ' + fechaLarga_(it.fecha) + (it.recurrente ? ' · mensual' : '') + (a.d < 0 ? ' · hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
+        linea = it.concepto + ' · ' + (it.variable === true && !Number(it.monto) ? 'valor por confirmar' : (it.variable === true ? '≈ ' : '') + dinero_(it.monto));
+        detalle = 'Pago' + (it.categoria ? ' · ' + it.categoria : '') + ' · límite ' + fechaLarga_(it.fecha) + (it.recurrente ? ' · mensual' : '') + (it.referencia ? ' · ref. ' + it.referencia : '') + (a.d < 0 ? ' · hace ' + (-a.d) + (a.d === -1 ? ' día' : ' días') : '');
       } else {
         linea = it.titulo;
         var subs = leerLista_(it.subtareas), faltan = subs.filter(function (x) { return !x.hecha; }).length;
@@ -705,6 +705,7 @@ function recSiguiente(p, fecha, omitidos) {
   };
   if (p.montoBase) n.montoBase = Number(p.montoBase);
   if (p.notas) n.notas = p.notas;
+  if (p.referencia) n.referencia = p.referencia;
   if (p.hasta) n.hasta = p.hasta;
   if (p.fechaCargo) {
     var meses = (recPartes(fecha)[0] - recPartes(recBase(p))[0]) * 12 + recPartes(fecha)[1] - recPartes(recBase(p))[1];

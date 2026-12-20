@@ -942,3 +942,11 @@ details.plegable .fila-cat { background: var(--fondo); }
 .cuadre-tj .h-sub { margin: 6px 0 0; font-size: 15px; }
 .cuadre-tj .aviso-tj { margin: 0; }
 .cuadre-tj .meta.t-urgente { color: var(--urgente-texto); font-weight: 600; }
+
+/* Referencia de pago (servicios) y valor por confirmar (v59) */
+.referencia { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 13px; color: var(--suave); min-width: 0; }
+.referencia .ref-txt { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.referencia strong { color: var(--texto); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.btn-copiar { flex: none; padding: 3px 10px; border: 1px solid var(--borde, rgba(127,127,127,.35)); border-radius: 999px; background: transparent; color: var(--primario); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.dialogo .referencia { margin: 0 0 10px; }
+.por-confirmar { color: var(--suave); font-weight: 600; font-size: .8em; }
