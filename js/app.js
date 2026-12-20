@@ -1468,13 +1468,18 @@
     if (x.tipo !== 'compra' || !fc) return '';
     const p0 = x.l[0], act = x.proxima;
     const fila = (t, v) => '<li><span class="crece">' + t + '</span><strong>' + v + '</strong></li>';
+    // Sin tasa anotada, los intereses que trae cada cuota (p. ej. los del ticket de la tienda).
+    const intTotal = x.rodante ? 0 : x.l.reduce((s, c) => s + (Number(c.interes) || 0), 0);
     return '<section class="resumen-credito"><h2 class="h-sub">Datos de la compra</h2><ul>' +
       fila('Fecha de compra', h(F.corta(fc) + ' ' + fc.slice(0, 4))) + fila('Descripción', h(nombreSinFecha(x))) +
       (x.contraparte ? fila('Tarjeta', h(x.contraparte)) : '') + fila('Valor de la compra', F.dinero(x.total)) +
       fila('Cuotas', act ? 'va en la ' + act.cuota + ' de ' + x.cuotas : x.cuotas + ' pagadas') +
-      (act ? fila('Valor de la cuota', F.dinero(act.monto) + (Number(act.interes) ? ' <span class="suave">(capital ' + F.dinero(act.capital) + ' + interés ' + F.dinero(act.interes) + ')</span>' : '')) : '') +
+      (act ? fila('Valor de la cuota', F.dinero(act.monto)) : '') +
+      // El desglose va en filas aparte para que quepa en el celular.
+      (act && Number(act.interes) ? fila('<span class="suave">Capital de esta cuota</span>', F.dinero(act.capital)) + fila('<span class="suave">Interés de esta cuota</span>', F.dinero(act.interes)) +
+        (Number(act.fianzaCuota) ? fila('<span class="suave">Aval o fianza de esta cuota</span>', F.dinero(act.fianzaCuota)) : '') : '') +
       (x.rodante && act ? fila('Saldo pendiente <span class="suave">(después de esta cuota)</span>', F.dinero(Math.max(0, act.saldoCap - act.capital))) : '') +
-      fila('Intereses', Number(p0.tasaEA) ? txtTasa(Number(p0.tasaEA)) : 'sin intereses') + '</ul></section>';
+      fila('Intereses', Number(p0.tasaEA) ? txtTasa(Number(p0.tasaEA)) : intTotal ? F.dinero(intTotal) + ' en total' : 'sin intereses') + '</ul></section>';
   }
   function resumenCredito(x) {
     const r = finanzasPlan(x);
@@ -1686,7 +1691,11 @@
   // Lo que una compra ocupa del cupo: el capital pendiente si tiene intereses; si no, lo que falta de las cuotas.
   function usadoCompra(x) {
     const f = Number(x.l[0].tasaEA) ? finanzasPlan(x) : null;
-    return f && f.tieneInt ? f.capitalPendiente : x.falta;
+    if (f && f.tieneInt) return f.capitalPendiente;
+    // Cuotas con su capital ya dado (ticket de la tienda): del cupo solo se ocupa el capital.
+    const pend = x.l.filter((c) => !c.pagado);
+    if (!x.rodante && pend.length && pend.every((c) => Number(c.capital) > 0) && pend.some((c) => Number(c.interes) || Number(c.fianzaCuota))) return pend.reduce((s, c) => s + Number(c.capital), 0);
+    return x.falta;
   }
   const TOLERANCIA_MINIMO = 1000; // diferencias de redondeo del banco
   function infoTarjeta(nombre, mes) {
@@ -2010,6 +2019,8 @@
     return { primera: cuotas[0].fecha, cuotas, conInteres: !!rm, tasa, extracto: true, saldoInicial: Math.round(B0) };
   }
   function planLote(x, cfg, tasa) {
+    // Compra diferida del ticket: cada cuota con su fecha, su valor, su capital y su interés, como los da la tienda.
+    if (x.detalle) return { primera: x.detalle[0].fecha, cuotas: x.detalle.map((c) => ({ fecha: c.fecha, capital: c.capital, interes: c.interes, fianza: c.fianza, monto: c.monto })), conInteres: false, detalle: true };
     if (x.valorCuota && x.cuotaActual) return planDesdeExtracto(x, cfg, tasa);
     // "Cuota 3/30" en un extracto que se paga el 5 dic: la cuota 1 fue el 5 oct.
     const primera = x.cuotaActual && cfg.fext ? F.sumarMeses(cfg.fext, -(x.cuotaActual - 1), F.aFecha(cfg.fext).getDate()) : primeraCuotaTarjeta(x.fecha, cfg);
@@ -2054,13 +2065,22 @@
     const usadas = new Set();
     const filas = leerLineasCompras(f.elements.texto.value).map((x) => {
       if (x.error) return x;
+      const pl = planesExt.find((q) => q.fecha === x.fecha && q.valor === x.valor && q.cuotas.length === x.cuotas);
+      if (pl) {
+        x.detalle = pl.cuotas;
+        // Lo que se creó antes con este mismo ticket, cuando cada fila quedaba como una compra de 1 cuota ("1", "2"…).
+        x.malas = comprasDeTarjeta(nombre).filter((p) => Number(p.l[0].cuotas) === 1 && /^\d{1,3}$/.test(String(p.l[0].planNombre || '').trim()) &&
+          pl.filasSueltas.some((r) => String(r.n) === String(p.l[0].planNombre).trim() && r.fecha === p.l[0].fechaCompra && r.valor === Number(p.l[0].planTotal)));
+      }
       const ya = comprasDeTarjeta(nombre).find((p) => !usadas.has(p.id) && p.l[0].fechaCompra === x.fecha && Number(p.l[0].planTotal) === x.valor);
       if (ya) usadas.add(ya.id);
       const actualiza = !!(ya && ya.rodante && ya.proxima && x.valorCuota && x.cuotaActual && (ya.nombre !== x.desc || x.cuotaActual > Number(ya.proxima.cuota) || (x.cuotaActual === Number(ya.proxima.cuota) && Math.abs(Number(ya.proxima.saldoCap) - planLote(x, cfg, tasa).saldoInicial) > 1)));
       // Un extracto más viejo que lo que ya marcaste no echa para atrás las cuotas.
       return Object.assign(x, { repetida: !!ya, existente: ya || null, actualiza });
     });
-    return { nombre, cfg, tasa, filas, buenas: filas.filter((x) => !x.error && !x.repetida), cambios: filas.filter((x) => x.actualiza) };
+    const buenas = filas.filter((x) => !x.error && !x.repetida);
+    const malas = [].concat(...filas.filter((x) => x.malas && !x.error).map((x) => x.malas));
+    return { nombre, cfg, tasa, filas, buenas, cambios: filas.filter((x) => x.actualiza), malas };
   }
   function mostrarLote() {
     const f = document.getElementById('form-lote');
@@ -2080,11 +2100,15 @@
       const marca = p.cuotas.map((c) => esPagadaLote(c, f.elements.pagadas.checked, hoy));
       const pagadas = marca.filter(Boolean).length;
       total += x.valor;
-      pendiente += p.cuotas.filter((c, i) => !marca[i]).reduce((s2, c) => s2 + (p.conInteres || p.extracto ? c.capital : c.monto), 0);
+      pendiente += p.cuotas.filter((c, i) => !marca[i]).reduce((s2, c) => s2 + (p.conInteres || p.extracto || p.detalle ? c.capital : c.monto), 0);
       cuotaMes += p.cuotas.filter((c) => c.fecha.slice(0, 7) === mes).reduce((s2, c) => s2 + c.monto, 0);
+      const vals = p.cuotas.map((c) => c.monto);
+      const rango = Math.min(...vals) === Math.max(...vals) ? F.dinero(vals[0]) : F.dinero(Math.min(...vals)) + ' a ' + F.dinero(Math.max(...vals));
+      if (p.detalle) return '<li><span class="crece"><span>' + h(x.desc) + ' · ' + F.corta(x.fecha) + ' ' + x.fecha.slice(0, 4) + '</span><span class="meta">Una compra en ' + x.cuotas + ' cuotas de ' + rango + ' (capital, interés, aval e IVA de cada una como en el ticket) · primera ' + F.corta(p.primera) + ' ' + p.primera.slice(0, 4) + (pagadas ? ' · ' + pagadas + (pagadas === 1 ? ' pagada' : ' pagadas') : '') + '</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
       return '<li><span class="crece"><span>' + h(x.desc) + ' · ' + F.corta(x.fecha) + ' ' + x.fecha.slice(0, 4) + '</span><span class="meta">' + (p.extracto ? 'Cuota ' + x.cuotaActual + ' de ' + x.cuotas + ' · debes ' + F.dinero(p.saldoInicial) + ' · esta cuota ' + F.dinero(p.cuotas[x.cuotaActual - 1].monto) + (p.tasa ? ' · ' + String(p.tasa).replace('.', ',') + ' % E.A.' : '') : x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas') + ' de ' + F.dinero(p.cuotas[0].monto) + (p.conInteres ? ' (con interés)' : '') + ' · primera ' + F.corta(p.primera)) + (pagadas ? ' · ' + pagadas + (pagadas === 1 ? ' pagada' : ' pagadas') : '') + '</span></span><strong>' + F.dinero(x.valor) + '</strong></li>';
     }).join('');
     prev.innerHTML = '<ul class="lista-tj">' + li + '</ul>' +
+      (d.malas.length ? '<p class="aviso-tj">Antes este ticket quedó como ' + d.malas.length + ' compras sueltas ("1", "2"…). Se borran y queda la compra con sus cuotas.</p>' : '') +
       (d.buenas.length ? '<p class="ayuda-campo">' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + ' por ' + F.dinero(total) + ' · saldo pendiente ' + F.dinero(pendiente) + ' · cuotas de este mes ' + F.dinero(cuotaMes) + '</p>' : '');
     btn.disabled = !d.buenas.length && !d.cambios.length && !conExt;
     btn.textContent = d.buenas.length ? 'Crear ' + d.buenas.length + (d.buenas.length === 1 ? ' compra' : ' compras') + (d.cambios.length ? ' y poner al día ' + d.cambios.length : '') : d.cambios.length ? 'Poner al día ' + d.cambios.length + (d.cambios.length === 1 ? ' compra' : ' compras') : conExt ? 'Guardar datos del extracto' : 'Crear compras';
@@ -2146,12 +2170,13 @@
         const pagada = esPagadaLote(c, marcar, hoy);
         docs.push(Object.assign({}, comun, {
           id: id + '-' + (i + 1), cuota: i + 1, concepto: nombre + ' · cuota ' + (i + 1) + ' de ' + x.cuotas,
-          fecha: c.fecha, dia: F.aFecha(c.fecha).getDate(), monto: c.monto, capital: c.capital, interes: c.interes, fianzaCuota: 0,
+          fecha: c.fecha, dia: F.aFecha(c.fecha).getDate(), monto: c.monto, capital: c.capital, interes: c.interes, fianzaCuota: c.fianza || 0,
           pagado: pagada, pagadoEl: pagada ? c.fecha : '',
         }));
       });
     });
     if (docs.length) S.upsertVarios('pago', docs);
+    d.malas.forEach((m) => m.l.forEach((c) => S.eliminar('pago', c.id)));
     if (usarExt && fext) ui.tjMes = { nombre: cfg.nombre, mes: fext.slice(0, 7) };
     if (usarExt && minExt && fext) sincronizarAjusteTj(cfg.nombre, fext.slice(0, 7));
     volverTras('#/tarjeta/' + encodeURIComponent(cfg.nombre));
@@ -2160,6 +2185,7 @@
 
   // ---------- Leer el extracto (PDF o texto) en el navegador ----------
   let archivoExt = null;
+  let planesExt = []; // compras diferidas leídas del ticket, con el detalle de cada cuota
   async function textoDePdf(archivo, clave) {
     const base = document.baseURI;
     const pdfjs = await import(new URL('lib/pdfjs/pdf.min.mjs', base).href);
@@ -2254,7 +2280,7 @@
   }
   function leerExtracto(lineas) {
     const fext = datoExtracto(lineas, /(fecha\s+l[ií]mite(\s+de\s+pago)?|p[aá]guese\s+(antes|hasta)|pagar\s+antes\s+de)/i, 'fecha');
-    const corte = datoExtracto(lineas, /(fecha\s+(de\s+)?corte|corte\s+(de\s+)?facturaci[oó]n)/i, 'fecha');
+    let corte = datoExtracto(lineas, /(fecha\s+(de\s+)?corte|corte\s+(de\s+)?facturaci[oó]n)/i, 'fecha');
     const minimo = datoExtracto(lineas, /pago\s+m[ií]nimo/i, 'monto');
     const cupo = datoExtracto(lineas, /cupo\s+(total|asignado|aprobado)/i, 'monto');
     const saldo = datoExtracto(lineas, /(pago\s+total|saldo\s+total|deuda\s+total|total\s+a\s+pagar)/i, 'monto');
@@ -2263,13 +2289,18 @@
     const capital = datoExtracto(lineas, /abono\s+a\s+capital/i, 'monto');
     const intereses = datoExtracto(lineas, /intereses?\s+corrientes?/i, 'monto');
     const cargos = datoExtracto(lineas, /cuota\s+de\s+manejo/i, 'monto') + datoExtracto(lineas, /(p[oó]liza|seguro)\s+(de\s+)?(vida\s+)?deudor/i, 'monto') + datoExtracto(lineas, /intereses?\s+de\s+mora/i, 'monto');
-    const movs = movimientosExtracto(lineas);
+    // Ticket de una compra diferida: sus filas numeradas son las cuotas de UNA compra, no compras sueltas.
+    const plan = window.Desembolso ? Desembolso.leer(lineas) : null;
+    // En el ticket, "Corte" es el título de la columna de fechas de las cuotas, no el día de corte de la tarjeta.
+    if (plan) corte = '';
+    const movs = movimientosExtracto(plan ? lineas.map((l, i) => (plan.usadas.includes(i) ? '' : l)) : lineas);
     const fmt = (n) => Math.round(n).toLocaleString('es-CO').replace(/,/g, '.');
-    const texto = movs.map((x) => [F.aTextoUsuario(x.fecha), x.desc.replace(/;/g, ' '), fmt(x.valor),
+    const lineaPlan = plan ? [F.aTextoUsuario(plan.fecha), plan.desc.replace(/;/g, ' '), fmt(plan.valor), plan.cuotas.length + ' cuotas'].join('; ') : '';
+    const texto = (lineaPlan ? [lineaPlan] : []).concat(movs.map((x) => [F.aTextoUsuario(x.fecha), x.desc.replace(/;/g, ' '), fmt(x.valor),
       x.cuotaActual ? 'cuota ' + x.cuotaActual + '/' + x.cuotas : x.cuotas + (x.cuotas === 1 ? ' cuota' : ' cuotas'),
       x.valorCuota ? 'cuota $' + fmt(x.valorCuota) : '', x.saldo != null && x.valorCuota ? 'saldo $' + fmt(x.saldo) : '',
-      x.tasaDada ? String(x.tasa).replace('.', ',') + '% E.A.' : ''].filter(Boolean).join('; ')).join('\n');
-    return { fext, corte, minimo, cupo, saldo, tasa, capital, intereses, cargos, movs, texto };
+      x.tasaDada ? String(x.tasa).replace('.', ',') + '% E.A.' : ''].filter(Boolean).join('; '))).join('\n');
+    return { fext, corte, minimo, cupo, saldo, tasa, capital, intereses, cargos, movs, texto, plan };
   }
   async function cargarExtracto(archivo, clave) {
     if (archivo) archivoExt = archivo;
@@ -2293,6 +2324,7 @@
     }
     boxClave.hidden = true;
     const x = leerExtracto(lineas);
+    planesExt = x.plan ? [x.plan] : [];
     const f = document.getElementById('form-lote');
     const visto = '<details class="texto-leido"><summary>Ver el texto que leí del extracto</summary><pre>' + h(lineas.slice(0, 200).join('\n')) + '</pre></details>';
     if (x.texto) f.elements.texto.value = x.texto;
@@ -2314,15 +2346,16 @@
       x.minimo ? 'pago mínimo ' + F.dinero(x.minimo) : '', x.saldo ? 'pago total ' + F.dinero(x.saldo) : '',
       x.cupo ? 'cupo ' + F.dinero(x.cupo) : '', x.tasa ? 'tasa ' + String(x.tasa).replace('.', ',') + ' % E.A.' : '',
     ].filter(Boolean);
-    if (!datos.length && !x.movs.length) {
+    if (x.plan) datos.push('1 compra en ' + x.plan.cuotas.length + ' cuotas');
+    if (!datos.length && !x.movs.length && !x.plan) {
       caja.innerHTML = '<p class="aviso-tj mal">No encontré datos en el extracto. Si es una foto o un PDF escaneado, pega la lista abajo.</p>' + visto;
       return;
     }
-    caja.innerHTML = '<div class="aviso-tj ok"><span><strong>Del extracto:</strong> ' + h(datos.join(' · ') || 'sin datos generales') + ' · ' + x.movs.length + (x.movs.length === 1 ? ' movimiento' : ' movimientos') + '.' +
+    caja.innerHTML = '<div class="aviso-tj ok"><span><strong>Del extracto:</strong> ' + h(datos.join(' · ') || 'sin datos generales') + (x.movs.length || !x.plan ? ' · ' + x.movs.length + (x.movs.length === 1 ? ' movimiento' : ' movimientos') : '') + '.' +
       (x.fext && !x.movs.some((m) => m.cuotaActual) ? '' : '') + '</span></div>' +
       (x.minimo || x.cupo ? '<label class="check"><input type="checkbox" name="guardarExt" checked><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>Guardar en la tarjeta ' + (x.minimo ? 'el pago mínimo' + (x.fext ? ' de ' + F.MESES[F.aFecha(x.fext).getMonth()] : '') : '') + (x.minimo && x.cupo ? ' y ' : '') + (x.cupo ? 'el cupo' : '') + '</label>' : '') +
       (x.minimo && !x.fext ? '<p class="ayuda-campo">No encontré la fecha límite, así que el pago mínimo no se puede guardar en un mes.</p>' : '') +
-      (!x.movs.length ? '<p class="aviso-tj mal">No encontré las compras en el extracto. Abre "Ver el texto que leí" y cópialas abajo, o mándame una captura de esa parte.</p>' : '') + visto;
+      (!x.movs.length && !x.plan ? '<p class="aviso-tj mal">No encontré las compras en el extracto. Abre "Ver el texto que leí" y cópialas abajo, o mándame una captura de esa parte.</p>' : '') + visto;
     mostrarLote();
   }
   function tarjetasUsadas() {
