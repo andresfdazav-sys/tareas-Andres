@@ -803,7 +803,6 @@
       ((ui.pagosBuscando || cat) && catsMes.length > 1 ? '<div class="filtros" role="group" aria-label="Filtrar por categoría">' +
         [['', 'Todas']].concat(catsMes.map((c) => [c, c])).map(([k, txt]) => '<button type="button" class="filtro' + (cat === k ? ' activo' : '') + '" data-accion="filtro-cat" data-valor="' + h(k) + '" aria-pressed="' + (cat === k) + '">' + h(txt) + '</button>').join('') +
         '</div>' : '') +
-      '<a class="enlace-cuotas" href="#/deudas"><span class="crece"><strong>Mis deudas y tarjetas</strong><span class="meta">' + h(resumenDeudasCorto()) + '</span></span>' + icono('der', 18) + '</a>' +
       (escritorio.matches ? '<a class="btn" href="#/agregar">+ Agregar</a>' : '') + '</header>' +
       '<div class="lista">' +
         (urgentes.length ? seccion('Vencidos y de hoy', tarjetasPagos(urgentes)) : '') +
@@ -957,10 +956,6 @@
       [['mes', 'Mis pagos', '#/pagos'], ['otros', 'Para otros', '#/para-otros'], ['cobros', 'Le presté', '#/me-deben']].map(([k, txt, href]) =>
         '<a href="' + href + '"' + (k === act ? ' class="activo" aria-current="page"' : '') + '>' + h(txt) + '</a>').join('') + '</nav>';
   }
-  function resumenDeudasCorto() {
-    const l = planes('compra').concat(planes('deuda')).filter((x) => x.falta > 0 && !x.paraPersona);
-    return l.length ? 'Debes ' + F.dinero(l.reduce((s2, x) => s2 + x.falta, 0)) + ' en ' + l.length + (l.length === 1 ? ' crédito o compra' : ' créditos y compras') : 'Addi, tarjetas y préstamos del banco';
-  }
   const porProxima = (a, b) => (b.falta > 0) - (a.falta > 0) || String(a.proxima ? a.proxima.fecha : '9').localeCompare(String(b.proxima ? b.proxima.fecha : '9'));
   // Dentro de una entidad, el préstamo se nombra por su descripción (la entidad ya está en el título).
   function filaEnEntidad(x) {
@@ -1003,7 +998,7 @@
     const tuyo = activos.filter((x) => !x.paraPersona).reduce((s2, x) => s2 + x.falta, 0);
     const deOtros = activos.filter((x) => x.paraPersona).reduce((s2, x) => s2 + x.falta, 0);
     return '<div class="pagina' + (escritorio.matches ? ' angosta' : ' movil') + '">' +
-      '<header class="cab-form"><a href="#/pagos" class="enlace" data-atras>Volver</a><h1>Mis deudas y tarjetas</h1><span class="relleno"></span></header>' +
+      '<header class="cab columna"><div class="cab-fila"><h1>Deudas</h1></div><p class="meta">Tus créditos, compras a cuotas, cupos y tarjetas, por entidad.</p></header>' +
       '<div class="totales"><div><p>Debes (tuyo)</p><strong class="t-urgente">' + F.dinero(tuyo) + '</strong></div>' +
       '<div><p>A tu nombre para otros</p><strong>' + F.dinero(deOtros) + '</strong></div></div>' +
       '<div class="acciones-deudas"><a class="btn" href="#/plan/nuevo/compra">+ Compra o préstamo</a><a class="btn secundario" href="#/tarjeta/nueva">+ Cupo o tarjeta</a><a class="btn secundario" href="#/creditos/pegar">Pegar créditos</a></div>' +
@@ -3527,24 +3522,29 @@
   }
 
   // ---------- rutas ----------
+  // Los préstamos que hiciste y los créditos para otra persona se ven desde Pagos; lo tuyo, desde Deudas.
+  function seccionDePlan(id) {
+    const p = todos().find((x) => x.plan === id);
+    return p && (p.tipo === 'cobro' || p.paraPersona) ? 'pagos' : 'deudas';
+  }
   function rutaActual() {
     const partes = (location.hash || '#/hoy').replace(/^#\/?/, '').split('/');
     const [a, b] = partes;
     if (a === 'tarea') return { vista: 'form-tarea', id: b === 'nueva' ? null : decodeURIComponent(b || ''), seccion: 'laboral' };
-    if (a === 'cuotas' || a === 'deudas') return { vista: 'cuotas', seccion: 'pagos' };
+    if (a === 'cuotas' || a === 'deudas') return { vista: 'cuotas', seccion: 'deudas' };
     if (a === 'me-deben') return { vista: 'me-deben', seccion: 'pagos' };
-    if (a === 'creditos' && b === 'pegar') return { vista: 'form-creditos', seccion: 'pagos' };
+    if (a === 'creditos' && b === 'pegar') return { vista: 'form-creditos', seccion: 'deudas' };
     if (a === 'agregar') return { vista: 'agregar', seccion: 'pagos' };
     if (a === 'para-otros') return { vista: 'para-otros', seccion: 'pagos' };
     if (a === 'persona') return { vista: 'persona', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
-    if (a === 'salir-deudas') return { vista: 'plan-deudas', seccion: 'pagos' };
-    if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'pagos' };
-    if (a === 'tarjeta' && partes[2] === 'pegar') return { vista: 'form-lote', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
-    if (a === 'tarjeta' && partes[2] === 'editar') return { vista: 'form-tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
-    if (a === 'tarjeta') return { vista: 'tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
-    if (a === 'plan' && b === 'nuevo') return { vista: 'form-plan', tipo: ['prestamo', 'deuda', 'otro'].includes(partes[2]) ? partes[2] : 'compra', id: null, vinculo: decodeURIComponent(partes[3] || ''), seccion: 'pagos' };
-    if (a === 'plan' && partes[2] === 'editar') return { vista: 'form-plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
-    if (a === 'plan') return { vista: 'plan', id: decodeURIComponent(b || ''), seccion: 'pagos' };
+    if (a === 'salir-deudas') return { vista: 'plan-deudas', seccion: 'deudas' };
+    if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'deudas' };
+    if (a === 'tarjeta' && partes[2] === 'pegar') return { vista: 'form-lote', nombre: decodeURIComponent(b || ''), seccion: 'deudas' };
+    if (a === 'tarjeta' && partes[2] === 'editar') return { vista: 'form-tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'deudas' };
+    if (a === 'tarjeta') return { vista: 'tarjeta', nombre: decodeURIComponent(b || ''), seccion: 'deudas' };
+    if (a === 'plan' && b === 'nuevo') return { vista: 'form-plan', tipo: ['prestamo', 'deuda', 'otro'].includes(partes[2]) ? partes[2] : 'compra', id: null, vinculo: decodeURIComponent(partes[3] || ''), seccion: ['prestamo', 'otro'].includes(partes[2]) ? 'pagos' : 'deudas' };
+    if (a === 'plan' && partes[2] === 'editar') return { vista: 'form-plan', id: decodeURIComponent(b || ''), seccion: seccionDePlan(decodeURIComponent(b || '')) };
+    if (a === 'plan') return { vista: 'plan', id: decodeURIComponent(b || ''), seccion: seccionDePlan(decodeURIComponent(b || '')) };
     if (a === 'pago') return { vista: 'form-pago', id: b === 'nuevo' ? null : decodeURIComponent(b || ''), seccion: 'pagos' };
     if (['hoy', 'laboral', 'pagos', 'graficas', 'calendario', 'ajustes'].includes(a)) return { vista: a, seccion: a };
     return { vista: 'hoy', seccion: 'hoy' };
@@ -3633,7 +3633,7 @@
     pintarAvisoRed();
     const es = $vista.querySelector('.estado-sync');
     if (es) { es.textContent = textoEstadoSync(); es.classList.toggle('t-urgente', !!(st.error && S.conectado())); }
-    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Cuotas y préstamos', graficas: 'Gráficas', 'plan-deudas': 'Plan de préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };
+    const titulos = { hoy: 'Hoy', laboral: 'Laboral', pagos: 'Pagos', calendario: 'Calendario', ajustes: 'Ajustes', 'form-tarea': 'Tarea', 'form-pago': 'Pago', cuotas: 'Deudas', graficas: 'Gráficas', 'plan-deudas': 'Plan de préstamos', plan: 'Cuotas', 'form-plan': 'Cuotas', tarjeta: 'Tarjeta', 'form-tarjeta': 'Tarjeta', 'form-lote': 'Pegar compras' };
     document.title = (titulos[r.vista] || 'Hoy') + ' · Mis tareas';
   }
 
