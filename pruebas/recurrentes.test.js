@@ -101,3 +101,10 @@ const lista2 = [pago({ id: 'a', fecha: '2026-08-05', omitidos: ['2027-01'] }), p
 assert.strictEqual(JSON.stringify(ctx.module.exports.recFaltantes(lista2, '2026-12-10')), JSON.stringify(R.faltantes(lista2, '2026-12-10')));
 
 console.log('OK: pagos recurrentes');
+
+// Referencia de pago: el mes siguiente la conserva.
+{
+  const rr = R.faltantes([pago({ id: 'luz', fecha: '2026-12-15', variable: true, monto: 0, referencia: '12345678' })], '2026-12-20');
+  assert.strictEqual(rr[0].referencia, '12345678');
+  assert.strictEqual(rr[0].variable, true);
+}
