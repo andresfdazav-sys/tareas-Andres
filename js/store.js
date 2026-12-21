@@ -12,7 +12,7 @@
   // Versión de Firebase que se carga desde el sitio oficial de Google (gstatic).
   const SDK = 'https://www.gstatic.com/firebasejs/13.2.0/';
 
-  const LS = { datos: 'mt.datos', cola: 'mt.cola', cfg: 'mt.cfg', migrado: 'mt.migrado.', categorias: 'mt.categorias', quincenas: 'mt.quincenas', tarjetas: 'mt.tarjetas' };
+  const LS = { datos: 'mt.datos', cola: 'mt.cola', cfg: 'mt.cfg', migrado: 'mt.migrado.', categorias: 'mt.categorias', quincenas: 'mt.quincenas', tarjetas: 'mt.tarjetas', personasPago: 'mt.personasPago' };
   const COLECCION = { tarea: 'tareas', pago: 'pagos' };
 
   function leer(clave, porDefecto) {
@@ -45,6 +45,8 @@
     diasQuincena: configurado ? null : leer(LS.quincenas, null),
     // Tarjetas de crédito: [{ nombre, cupo, diaPago, extractos: { 'AAAA-MM': { minimo } } }].
     tarjetas: configurado ? [] : leer(LS.tarjetas, []),
+    // Cuándo les pagan a otras personas (para sus cuotas): [{ nombre, dias: [5, 20] }] (un día = cada mes).
+    personasPago: configurado ? [] : leer(LS.personasPago, []),
     usuario: null,
     cargado: !configurado, // ya llegaron los datos de la cuenta
     pendientes: false, // hay cambios guardados en el dispositivo que aún no llegan a la nube
@@ -163,6 +165,10 @@
     estado.diasQuincena = dias.slice();
     guardarPerfil({ diasQuincena: estado.diasQuincena }, LS.quincenas, estado.diasQuincena);
   }
+  function guardarPersonasPago(lista) {
+    estado.personasPago = lista.slice();
+    guardarPerfil({ personasPago: estado.personasPago }, LS.personasPago, estado.personasPago);
+  }
   // La lista va entera (un arreglo) para que borrar una tarjeta también se borre en la nube.
   function guardarTarjetas(lista) {
     estado.tarjetas = lista.slice();
@@ -226,7 +232,7 @@
       nube.instantaneas = {};
       if (!u) {
         nube.uid = null;
-        Object.assign(estado, { sesion: 'fuera', usuario: null, datos: { tareas: [], pagos: [] }, categorias: null, diasQuincena: null, tarjetas: [], cargado: false, pendientes: false });
+        Object.assign(estado, { sesion: 'fuera', usuario: null, datos: { tareas: [], pagos: [] }, categorias: null, diasQuincena: null, tarjetas: [], personasPago: [], cargado: false, pendientes: false });
         avisar();
         return;
       }
@@ -256,6 +262,7 @@
       estado.categorias = Array.isArray(d.categoriasPagos) ? d.categoriasPagos : null;
       estado.diasQuincena = Array.isArray(d.diasQuincena) ? d.diasQuincena : null;
       estado.tarjetas = Array.isArray(d.tarjetas) ? d.tarjetas : [];
+      estado.personasPago = Array.isArray(d.personasPago) ? d.personasPago : [];
       avisar();
     }, () => { /* sin perfil: se usan las categorías sugeridas */ });
     nube.cancelar.push(cancelar);
@@ -550,7 +557,7 @@
   window.addEventListener('offline', () => { estado.sinConexion = true; avisar(); });
 
   window.Store = {
-    estado, upsert, upsertVarios, eliminar, guardarCfg, guardarCategorias, guardarQuincenas, guardarTarjetas, nuevoId, reemplazarTodo, entrar, salir,
+    estado, upsert, upsertVarios, eliminar, guardarCfg, guardarCategorias, guardarQuincenas, guardarTarjetas, guardarPersonasPago, nuevoId, reemplazarTodo, entrar, salir,
     configurado: () => configurado,
     conectado: () => !!nube.uid,
     datosEnDispositivo: hayDatosLocales,

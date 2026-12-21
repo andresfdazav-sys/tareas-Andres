@@ -1184,6 +1184,39 @@
   }
   // ---------- Personas: lo que te deben ----------
   const clavePersona = (n) => String(n || '').trim().toLowerCase();
+  // Días en que le pagan a otra persona (su quincena o su mes), para poner sus cuotas en esos días.
+  // Un día = cada mes; dos = cada quincena. Si cae en fin de semana o festivo, el día hábil anterior.
+  const personasPagoCfg = () => (Array.isArray(st.personasPago) ? st.personasPago : []);
+  function diasPagoDe(nombre) {
+    const c = personasPagoCfg().find((x) => clavePersona(x.nombre) === clavePersona(nombre));
+    const d = c && Array.isArray(c.dias) ? c.dias.map(Number).filter((x) => x >= 1 && x <= 31) : [];
+    return d.length ? d : null;
+  }
+  // El día de pago de la persona en esa fecha o el siguiente.
+  function diaPagoDesde(iso, dias) { return Q.esQuincena(iso, dias) ? iso : Q.quincenaSiguiente(iso, dias); }
+  function diaPagoMas(iso, pasos, dias) {
+    let f = diaPagoDesde(iso, dias);
+    for (let k = 0; k < pasos; k++) f = Q.quincenaSiguiente(f, dias);
+    return f;
+  }
+  function textoDiasPago(d) { return d.length === 1 ? 'cada mes, el ' + d[0] : 'cada quincena, el ' + d.slice(0, -1).join(', ') + ' y el ' + d[d.length - 1]; }
+  // Cuotas que la persona te debe dar (sin marcar) que no caen en sus días de pago.
+  function cuotasFueraDePago(nombre) {
+    const dias = diasPagoDe(nombre);
+    if (!dias) return [];
+    return cobros().filter((c) => !c.pagado && clavePersona(c.contraparte) === clavePersona(nombre) && c.fecha && !Q.esQuincena(c.fecha, dias));
+  }
+  // Pasa cada cuota sin marcar al día de pago de la persona en su fecha o el siguiente.
+  function moverCuotasADiasPago(nombre) {
+    const dias = diasPagoDe(nombre);
+    const l = cuotasFueraDePago(nombre);
+    l.forEach((c) => { const f = diaPagoDesde(c.fecha, dias); S.upsert('pago', Object.assign({}, c, { fecha: f, dia: F.aFecha(f).getDate(), planFrecuencia: 'persona' })); });
+    // Al editar esos préstamos, las fechas siguen saliendo de sus días de pago.
+    const movidas = new Set(l.map((c) => c.id));
+    new Set(l.map((c) => c.plan)).forEach((pl) => cuotasDe(pl).filter((c) => !movidas.has(c.id) && c.planFrecuencia !== 'persona')
+      .forEach((c) => S.upsert('pago', Object.assign({}, c, { planFrecuencia: 'persona' }))));
+    return l.length;
+  }
   // Nombre de un préstamo que hiciste, para mostrarlo a la persona.
   function conceptoCobro(x) {
     if (x.vinculo) {
@@ -1295,7 +1328,7 @@
         ladoProximo(x.l, 'Pagas a ' + h(x.contraparte || 'la entidad'), 'Pagué', x.id, 'Ya pagaste todo') +
         (conRepone ? ladoProximo(otro.l, 'Te paga ' + h(persona), 'Me dio', otro.id, 'Ya te pagó todo')
           : '<div class="lado-prox repone"><span class="quien">¿Cómo te paga ' + h(persona) + '?</span>' +
-            '<button type="button" class="btn secundario chico" data-accion="repone-igual" data-id="' + h(x.id) + '">Igual que la entidad</button>' +
+            '<button type="button" class="btn secundario chico" data-accion="repone-igual" data-id="' + h(x.id) + '">' + (diasPagoDe(persona) ? 'Lo mismo, en sus días de pago' : 'Igual que la entidad') + '</button>' +
             '<a class="btn secundario chico" href="#/plan/nuevo/prestamo/' + encodeURIComponent(x.id) + '">Otras fechas</a></div>') +
       '</div>' +
       (adelantado > 0 ? '<p class="nota-plata">Has puesto ' + F.dinero(adelantado) + ' más de lo que ' + h(persona) + ' te ha dado.</p>' : '') +
@@ -1401,6 +1434,7 @@
         '<div class="crece"><p>Te debe</p><strong>' + F.dinero(d.falta) + '</strong>' +
         '<div class="barra-progreso" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100" aria-label="Lo que ya te pagó"><div style="width:' + pct + '%"></div></div>' +
         '<p class="meta">Ya te pagó ' + F.dinero(d.pagado) + (total ? ' de ' + F.dinero(total) : '') + '</p></div></section>' +
+      cajaDiasPago(d.nombre) +
       '<section class="bloque"><div class="caja-cab sin-borde"><h2>' + h(tituloVentana(v.fin)) + '</h2><strong>' + F.dinero(sumaMontos(v.ya)) + '</strong></div>' +
         (v.ya.length ? '<ol class="cuotas-dobles tarjeta-lista">' + v.ya.map(fila).join('') + '</ol>' : vacio(d.items.length ? 'Nada por cobrar este mes.' : d.nombre + ' ya te pagó todo.')) +
         (v.luego.length ? '<details class="mini"><summary>Más adelante · ' + v.luego.length + ' cuotas · ' + F.dinero(sumaMontos(v.luego)) + '</summary><ol class="cuotas-dobles tarjeta-lista">' + v.luego.map(fila).join('') + '</ol></details>' : '') +
@@ -1411,6 +1445,65 @@
       (d.pagados.length ? '<details class="terminadas"><summary>Lo que ya te pagó · ' + d.pagados.length + '</summary><div class="por-cat">' +
         d.pagados.map((it) => '<div class="fila-plan"><span class="fila-cat-cab"><span class="crece">' + h(it.concepto) + ' · cuota ' + it.cuota + '</span><strong class="t-ok">' + F.dinero(it.monto) + '</strong></span><span class="meta">Te pagó el ' + h(F.corta(it.pagadoEl || it.fecha)) + '</span></div>').join('') + '</div></details>' : '') +
       '</div>';
+  }
+  // "¿Cuándo le pagan?": sus días de pago, y si hay cuotas por fuera de esos días, el botón para pasarlas.
+  function cajaDiasPago(nombre) {
+    const dias = diasPagoDe(nombre);
+    const fuera = cuotasFueraDePago(nombre);
+    const enlace = '#/persona/' + encodeURIComponent(nombre) + '/pago';
+    return '<section class="bloque dias-pago"><div class="caja-cab sin-borde"><h2>¿Cuándo le pagan?</h2><a class="enlace" href="' + enlace + '">' + (dias ? 'Cambiar' : 'Anotar') + '</a></div>' +
+      (dias ? '<p class="meta">A ' + h(nombre) + ' le pagan ' + h(textoDiasPago(dias)) + '. Lo que te repone se pone en esos días.</p>'
+        : '<p class="meta">Anota si a ' + h(nombre) + ' le pagan cada quincena o cada mes, y qué días. Así sus cuotas quedan en sus días de pago y no en los tuyos.</p>') +
+      (fuera.length ? '<p class="nota-plata">' + fuera.length + (fuera.length === 1 ? ' cuota no cae' : ' cuotas no caen') + ' en sus días de pago.</p>' +
+        '<div class="acciones-deudas"><button type="button" class="btn secundario" data-accion="mover-dias-pago" data-valor="' + h(nombre) + '">Pasarlas a sus días de pago</button></div>' : '') +
+      '</section>';
+  }
+  // En Ajustes: los días de pago de las personas que te deben, cada una con su enlace para anotarlos.
+  function seccionDiasPagoPersonas() {
+    const nombres = personasQueDeben().sort((a, b) => a.localeCompare(b, 'es'));
+    if (!nombres.length) return '';
+    return '<section class="bloque"><h2 class="h-sub">Cuándo les pagan a otras personas</h2>' +
+      '<p class="ayuda">Para que lo que te repone cada persona quede en su quincena o en su día de pago del mes, no en los tuyos.</p>' +
+      '<div class="por-cat">' + nombres.map((n) => {
+        const d = diasPagoDe(n);
+        return '<a class="fila-plan enlace-fila" href="#/persona/' + encodeURIComponent(n) + '/pago"><span class="fila-cat-cab"><span class="crece">' + h(n) + '</span>' + icono('der', 14, 2.4) + '</span>' +
+          '<span class="meta">' + (d ? 'Le pagan ' + h(textoDiasPago(d)) : 'Sin anotar · toca para anotar') + '</span></a>';
+      }).join('') + '</div></section>';
+  }
+  // Formulario: cada cuánto y qué días le pagan a la persona.
+  function vistaFormDiasPago(nombre) {
+    const dias = diasPagoDe(nombre) || [];
+    const mensual = dias.length === 1;
+    const conCuotas = cobros().some((c) => !c.pagado && clavePersona(c.contraparte) === clavePersona(nombre));
+    const radio = (v, txt, on) => '<label class="chip-radio"><input type="radio" name="frecPago" value="' + v + '"' + (on ? ' checked' : '') + '><span>' + txt + '</span></label>';
+    return '<div class="pagina form">' + cabForm('Cuándo le pagan a ' + nombre, '#/persona/' + encodeURIComponent(nombre)) +
+      '<form id="form-dias-pago" class="formulario" novalidate>' +
+      '<fieldset class="campo-grupo cats-elegir"><legend class="lbl">¿Cada cuánto le pagan?</legend><div class="chips">' +
+        radio('quincena', 'Cada quincena', !mensual) + radio('mes', 'Cada mes', mensual) + '</div></fieldset>' +
+      '<div class="dos"><div class="campo-grupo"><label class="lbl" for="dp-1" id="dp-1-lbl">' + (mensual ? 'Día del mes' : 'Primera quincena') + '</label><input id="dp-1" name="d1" type="number" inputmode="numeric" min="1" max="31" class="campo" required value="' + h(dias[0] || '') + '" placeholder="Ej.: ' + (mensual ? '30' : '10') + '"></div>' +
+      '<div class="campo-grupo" id="dp-2-grupo"' + (mensual ? ' hidden' : '') + '><label class="lbl" for="dp-2">Segunda quincena</label><input id="dp-2" name="d2" type="number" inputmode="numeric" min="1" max="31" class="campo" value="' + h(dias[1] || '') + '" placeholder="Ej.: 25"></div></div>' +
+      '<p class="ayuda-campo">Si el día cae en sábado, domingo o festivo, se toma el día hábil anterior. Un 30 o 31 en un mes más corto es el último día.</p>' +
+      (conCuotas ? '<label class="check"><input type="checkbox" name="mover" checked><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>Pasar lo que me debe a estos días</label>' +
+        '<p class="ayuda-campo">Cada cuota sin marcar pasa a su día de pago en esa fecha o el siguiente. Las que ya te dio no cambian.</p>' : '') +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button>' +
+      (dias.length ? '<button type="button" class="btn secundario" data-accion="quitar-dias-pago" data-valor="' + h(nombre) + '">Quitar</button>' : '') + '</div>' +
+      '<input type="hidden" name="persona" value="' + h(nombre) + '">' +
+      '</form></div>';
+  }
+  function guardarDiasPago(f, fd, err) {
+    const nombre = String(fd.get('persona') || '').trim();
+    const mensual = fd.get('frecPago') === 'mes';
+    const leer = (k) => { const v = String(fd.get(k) || '').trim(); return v ? Number(v) : 0; };
+    const d1 = leer('d1'), d2 = mensual ? 0 : leer('d2');
+    const ok = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
+    if (!ok(d1)) { err.textContent = 'Escribe un día entre 1 y 31.'; f.d1.focus(); return; }
+    if (!mensual && !ok(d2)) { err.textContent = 'Escribe el día de la segunda quincena (entre 1 y 31), o elige "Cada mes".'; f.d2.focus(); return; }
+    const dias = Array.from(new Set([d1, d2].filter(Boolean))).sort((a, b) => a - b);
+    S.guardarPersonasPago(personasPagoCfg().filter((x) => clavePersona(x.nombre) !== clavePersona(nombre)).concat([{ nombre, dias }]));
+    const n = fd.get('mover') ? moverCuotasADiasPago(nombre) : 0;
+    volverTras('#/persona/' + encodeURIComponent(nombre));
+    toast('Guardado: le pagan ' + textoDiasPago(dias) + (n ? '. ' + n + (n === 1 ? ' cuota pasó' : ' cuotas pasaron') + ' a esos días' : ''));
   }
   async function compartirPersona(nombre, copiar) {
     const d = deudaDePersona(nombre);
@@ -2458,10 +2551,16 @@
     const valorPrima = conPrimas ? Number((pendPrimas[0] || l.filter((c) => c.prima).pop()).monto) || 0 : 0;
     const valorCuota = tipo === 'prestamo' && l.length ? Number(moda(l)) : pendNormales.length ? pendNormales[0].monto : pend.length ? pend[0].monto : (p0.monto || '');
     const fmt = (n) => (n ? Number(n).toLocaleString('es-CO').replace(/,/g, '.') : '');
-    const primera = x ? p0.fecha : F.hoyIso();
+    let primera = x ? p0.fecha : F.hoyIso();
     const fin = x && x.tipo !== 'prestamo' && Number(p0.tasaEA) ? finanzasPlan(x) : null;
     const proximaPend = x ? (pendNormales.length ? pendNormales[0].fecha : pend.length ? pend.sort(porFecha('fecha'))[0].fecha : l[l.length - 1].fecha) : F.hoyIso();
-    const frec = p0.planFrecuencia || 'mensual';
+    const diasPersona = prestamo ? diasPagoDe(p0.contraparte) : null;
+    const frec = p0.planFrecuencia || (diasPersona ? 'persona' : 'mensual');
+    // Lo que te repone una persona a la que ya sabes cuándo le pagan: empieza en su día de pago tras la próxima cuota de la entidad.
+    if (!x && deudaBase && diasPersona) {
+      const sig = cuotasDe(vinculoId).filter((c) => !c.pagado).map((c) => c.fecha).sort()[0] || F.hoyIso();
+      primera = diaPagoDesde(sig, diasPersona);
+    }
     const filasIniciales = l.map((c) => ({ fecha: c.fecha, pagada: !!c.pagado, fija: !!c.pagado, monto: Number(c.monto) !== Number(valorCuota) ? c.monto : 0 }));
     const av = String(p0.avisos == null ? '3,1,0' : p0.avisos).split(',');
     const chk = (v, txt) => '<label class="check"><input type="checkbox" name="aviso" value="' + v + '"' + (av.includes(v) ? ' checked' : '') + '><span class="caja-check" aria-hidden="true">' + icono('check', 14, 3) + '</span>' + h(txt) + '</label>';
@@ -2506,7 +2605,7 @@
       (prestamo ?       '<div class="dos">' +
         '<div class="campo-grupo"><label class="lbl" for="pl-n">Número de cuotas</label><input id="pl-n" name="cuotas" type="number" min="1" max="120" class="campo" required value="' + h(x ? x.cuotas : '') + '" placeholder="Ej.: 12"></div>' +
         '<div class="campo-grupo"><label class="lbl" for="pl-frec">Cada cuánto</label><select id="pl-frec" name="frecuencia" class="campo select">' +
-          FRECUENCIAS.map(([v, t]) => '<option value="' + v + '"' + (v === frec ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
+          opcionesFrecuencia(frec, p0.contraparte) + '</select></div>' +
       '</div>' +
       '<div class="campo-grupo"><label class="lbl" for="pl-fecha">' + (prestamo ? 'Fecha en que te paga la primera cuota' : 'Fecha límite de la primera cuota') + '</label><input id="pl-fecha" name="primera" type="date" class="campo" required value="' + h(primera) + '"></div>' +
       '<fieldset class="campo-grupo fechas-cuotas"><legend class="lbl">Fechas y valores de las cuotas</legend>' +
@@ -2643,6 +2742,13 @@
         : dif > 0 ? ' · <span class="t-pronto">' + F.dinero(dif) + ' más que el valor total</span> (intereses o costos).'
           : ' · <span class="t-urgente">faltan ' + F.dinero(-dif) + '</span> para el valor total.');
   }
+  // Las frecuencias de lo que te paga una persona; si ya se sabe cuándo le pagan, también "en sus días de pago".
+  function opcionesFrecuencia(frec, persona) {
+    const dias = diasPagoDe(persona);
+    const l = (dias ? [['persona', 'Cuando le pagan (' + textoDiasPago(dias) + ')']] : []).concat(FRECUENCIAS);
+    const elegida = l.some(([v]) => v === frec) ? frec : 'mensual';
+    return l.map(([v, t]) => '<option value="' + v + '"' + (v === elegida ? ' selected' : '') + '>' + h(t) + '</option>').join('');
+  }
   const FRECUENCIAS = [['mensual', 'Cada mes'], ['quincenas', 'Cada quincena (15 y fin de mes)'], ['quincenal', 'Cada 15 días'], ['semanal', 'Cada semana'], ['libre', 'Fechas a mi gusto']];
   // Fecha de la cuota número i (desde 0) según la frecuencia.
   // Quincenas de nómina: el 15 y el último día del mes.
@@ -2673,7 +2779,8 @@
     for (let k = 0; k < o.primas; k++) out.push({ fecha: F.sumarMeses(o.proximaPrima, 6 * k, F.aFecha(o.proximaPrima).getDate()), monto: o.valorPrima, prima: true });
     return out.sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.prima ? -1 : 1));
   }
-  function fechaCuota(primera, i, frec) {
+  function fechaCuota(primera, i, frec, dias) {
+    if (frec === 'persona' && dias) return diaPagoMas(primera, i, dias);
     if (frec === 'quincenas') return quincenaMas(primera, i);
     if (frec === 'quincenal') return F.sumarDias(primera, 15 * i);
     if (frec === 'semanal') return F.sumarDias(primera, 7 * i);
@@ -2706,8 +2813,9 @@
     for (let i = 0; i < n; i++) {
       const a = actuales[i];
       if (a && (a.fija || (frec === 'libre' && a.fecha && cambio !== 'primera'))) { filas.push(a); continue; }
-      const base = frec === 'libre' ? (filas[i - 1] ? F.sumarMeses(filas[i - 1].fecha, 1) : primera) : (primera ? fechaCuota(primera, i, frec) : '');
-      filas.push({ fecha: i === 0 && primera ? primera : base, pagada: a ? a.pagada : false, fija: false, monto: a ? a.monto : 0 });
+      const dias = diasPagoDe(f.elements.contraparte.value);
+      const base = frec === 'libre' ? (filas[i - 1] ? F.sumarMeses(filas[i - 1].fecha, 1) : primera) : (primera ? fechaCuota(primera, i, frec, dias) : '');
+      filas.push({ fecha: i === 0 && primera && !(frec === 'persona' && dias) ? primera : base, pagada: a ? a.pagada : false, fija: false, monto: a ? a.monto : 0 });
     }
     ol.innerHTML = filasCuotas(filas, f.elements.tipo.value === 'prestamo');
   }
@@ -2719,12 +2827,15 @@
     if (!p0 || !p0.paraPersona) return '';
     espejo = espejo || S.nuevoId();
     filas = filas || l.map((c) => ({ i: c.cuota, fecha: c.fecha, dia: c.dia, monto: Number(c.monto) || 0, pagado: !!c.pagado }));
+    // Si ya se sabe cuándo le pagan a la persona, lo que te repone va en su día de pago (en esa fecha o el siguiente).
+    const dias = diasPagoDe(p0.paraPersona);
+    if (dias) filas = filas.map((c) => (c.pagado ? c : Object.assign({}, c, { fecha: diaPagoDesde(c.fecha, dias), dia: 0 })));
     const n = filas.length;
     const nombre = p0.planNombre || '';
     const desc = (nombre && !/^Préstamo de /.test(nombre) ? nombre : 'Préstamo') + ' (' + p0.contraparte + ')';
     filas.forEach((c) => S.upsert('pago', {
       id: espejo + '-' + c.i, plan: espejo, planNombre: desc, contraparte: p0.paraPersona, cuota: c.i, cuotas: n, planTotal: Number(p0.planTotal) || 0,
-      planFrecuencia: 'mensual', tipo: 'cobro', categoria: 'Préstamos', avisos: p0.avisos == null ? '3,1,0' : p0.avisos, recurrente: false, vinculo: deudaId,
+      planFrecuencia: dias ? 'persona' : 'mensual', tipo: 'cobro', categoria: 'Préstamos', avisos: p0.avisos == null ? '3,1,0' : p0.avisos, recurrente: false, vinculo: deudaId,
       concepto: 'Cobro a ' + p0.paraPersona + ' · cuota ' + c.i + ' de ' + n, fecha: c.fecha, dia: c.dia || F.aFecha(c.fecha).getDate(), monto: c.monto,
       pagado: c.pagado, pagadoEl: c.pagado ? c.fecha : '',
     }));
@@ -2766,7 +2877,7 @@
     const pagadasYa = existentes.length ? existentes.filter((c) => c.pagado).length : Math.max(0, Math.min(n, Math.floor(Number(fd.get('pagadas')) || 0)));
     // En compras y préstamos que debes, la fecha que se escribe es la de la próxima cuota por pagar.
     const frecForm = fd.get('frecuencia') || 'mensual';
-    for (let i = 0; i < n; i++) fechas.push((prestamo && fd.get('f' + i)) || (prestamo ? fechaCuota(primera, i, frecForm) : frecForm === 'quincenas' ? quincenaMas(primera, i - pagadasYa) : F.sumarMeses(primera, i - pagadasYa, F.aFecha(primera).getDate())));
+    for (let i = 0; i < n; i++) fechas.push((prestamo && fd.get('f' + i)) || (prestamo ? fechaCuota(primera, i, frecForm, diasPagoDe(contraparte)) : frecForm === 'quincenas' ? quincenaMas(primera, i - pagadasYa) : F.sumarMeses(primera, i - pagadasYa, F.aFecha(primera).getDate())));
     const desorden = fechas.findIndex((x, i) => i > 0 && x < fechas[i - 1]);
     if (desorden > 0) { err.textContent = 'La cuota ' + (desorden + 1) + ' tiene una fecha antes que la cuota ' + desorden + '.'; return false; }
     if (existentes.length && n < Math.max(0, ...existentes.filter((c) => c.pagado).map((c) => c.cuota))) {
@@ -2835,7 +2946,7 @@
       if (espejo) {
         crearEspejo(id, espejo);
         irA('#/persona/' + encodeURIComponent(comun.paraPersona));
-        toast('Guardado. ' + comun.paraPersona + ' te repone ' + n + ' cuotas en las mismas fechas');
+        toast('Guardado. ' + comun.paraPersona + ' te repone ' + n + ' cuotas ' + (diasPagoDe(comun.paraPersona) ? 'en sus días de pago' : 'en las mismas fechas'));
       } else if (comun.paraPersona && !existentes.length && !vinculo) {
         irA('#/plan/nuevo/prestamo/' + encodeURIComponent(id));
         toast('Préstamo guardado. Ahora anota lo que te repone ' + comun.paraPersona);
@@ -2867,7 +2978,7 @@
     if (espejo) {
       crearEspejo(id, espejo, creadas);
       irA('#/persona/' + encodeURIComponent(comun.paraPersona));
-      toast('Guardado. ' + comun.paraPersona + ' te repone ' + n + ' cuotas en las mismas fechas');
+      toast('Guardado. ' + comun.paraPersona + ' te repone ' + n + ' cuotas ' + (diasPagoDe(comun.paraPersona) ? 'en sus días de pago' : 'en las mismas fechas'));
       return true;
     }
     existentes.filter((c) => c.cuota > n).forEach((c) => S.eliminar('pago', c.id));
@@ -3217,6 +3328,7 @@
       '<p class="error-form" role="alert"></p>' +
       '<div class="pie-form"><button type="submit" class="btn grande">Guardar</button></div>' +
       '</form>' +
+      seccionDiasPagoPersonas() +
       seccionCategorias() +
       seccionApariencia() +
       '<section class="bloque"><h2 class="h-sub">Cuenta y sincronización</h2>' + cuenta + '</section>' +
@@ -3536,6 +3648,7 @@
     if (a === 'creditos' && b === 'pegar') return { vista: 'form-creditos', seccion: 'deudas' };
     if (a === 'agregar') return { vista: 'agregar', seccion: 'pagos' };
     if (a === 'para-otros') return { vista: 'para-otros', seccion: 'pagos' };
+    if (a === 'persona' && partes[2] === 'pago') return { vista: 'form-dias-pago', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'persona') return { vista: 'persona', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'salir-deudas') return { vista: 'plan-deudas', seccion: 'deudas' };
     if (a === 'tarjeta' && b === 'nueva') return { vista: 'form-tarjeta', nombre: null, seccion: 'deudas' };
@@ -3586,6 +3699,7 @@
       case 'agregar': html = vistaAgregar(); break;
       case 'form-creditos': html = vistaPegarCreditos(); break;
       case 'persona': html = vistaPersona(r.nombre); break;
+      case 'form-dias-pago': html = vistaFormDiasPago(r.nombre); break;
       case 'graficas': html = vistaGraficas(); break;
       case 'plan-deudas': html = vistaPlanDeudas(); break;
       case 'tarjeta': html = vistaTarjeta(r.nombre); break;
@@ -3676,7 +3790,17 @@
         if (c && c.pagado) { S.upsert('pago', Object.assign({}, c, { pagado: false, pagadoEl: '' })); toast('Desmarcada la cuota ' + c.cuota, { texto: 'Deshacer', fn: () => S.upsert('pago', c) }); }
         break;
       }
-      case 'repone-igual': if (crearEspejo(id)) toast('Listo: te paga lo mismo, en las mismas fechas'); break;
+      case 'repone-igual': {
+        const p = cuotasDe(id)[0];
+        if (crearEspejo(id)) toast(p && diasPagoDe(p.paraPersona) ? 'Listo: te paga lo mismo, en sus días de pago' : 'Listo: te paga lo mismo, en las mismas fechas');
+        break;
+      }
+      case 'mover-dias-pago': { const n = moverCuotasADiasPago(valor); toast(n ? n + (n === 1 ? ' cuota pasó' : ' cuotas pasaron') + ' a sus días de pago' : 'Ya está todo en sus días de pago'); break; }
+      case 'quitar-dias-pago':
+        S.guardarPersonasPago(personasPagoCfg().filter((x) => clavePersona(x.nombre) !== clavePersona(valor)));
+        volverTras('#/persona/' + encodeURIComponent(valor));
+        toast('Listo: sin días de pago anotados. Las cuotas no cambian.');
+        break;
       case 'compartir-persona': compartirPersona(valor, false); break;
       case 'copiar-persona': compartirPersona(valor, true); break;
       case 'copiar-ref': copiarReferencia(valor); break;
@@ -3736,6 +3860,10 @@
       t.value = n ? n.toLocaleString('es-CO').replace(/,/g, '.') : '';
     }
     if (t.id === 'pd-extra') S.guardarCfg({ planDeudas: Object.assign(cfgDeudas(), { extra: F.leerMonto(t.value) }) });
+    if (t.id === 'pl-quien' && t.form && t.form.elements.tipo.value === 'prestamo') {
+      const fr = document.getElementById('pl-frec');
+      if (fr) { const antes = fr.value; fr.innerHTML = opcionesFrecuencia(antes === 'mensual' && diasPagoDe(t.value) ? 'persona' : antes, t.value); if (fr.value !== antes) rehacerFilasCuotas(); }
+    }
     if (t.id === 'pl-quien') {
       const sel = document.getElementById('pl-cupo');
       const tj = nombresTarjetas().find((n) => mismaTj(n, t.value));
@@ -3777,6 +3905,11 @@
     if (t.name === 'categoria' && t.closest('#form-pago')) {
       const f = t.form, v = document.getElementById('p-var');
       if (v && !f.elements.id.value && !v.dataset.tocado && E.clave(t.value) === E.clave('Servicios')) { v.checked = true; etiquetaMonto(); }
+    }
+    if (t.name === 'frecPago') {
+      const mes = t.value === 'mes';
+      document.getElementById('dp-2-grupo').hidden = mes;
+      document.getElementById('dp-1-lbl').textContent = mes ? 'Día del mes' : 'Primera quincena';
     }
     if (t.id === 'p-rec') document.getElementById('p-hasta-grupo').hidden = !t.checked;
     if (t.id === 'pl-n' || t.id === 'pl-frec') { rehacerFilasCuotas(); mostrarDiferenciaCuotas(); }
@@ -3889,6 +4022,8 @@
       volverTras('#/pagos');
     } else if (formId === 'form-plan') {
       guardarPlan(f, fd, err);
+    } else if (formId === 'form-dias-pago') {
+      guardarDiasPago(f, fd, err);
     } else if (formId === 'form-tarjeta') {
       guardarTarjeta(f, fd, err);
     } else if (formId === 'form-creditos') {
@@ -3911,7 +4046,7 @@
   });
 
   function exportar() {
-    const blob = new Blob([JSON.stringify(Object.assign({}, st.datos, { tarjetas: tjConfig() }), null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(Object.assign({}, st.datos, { tarjetas: tjConfig(), personasPago: personasPagoCfg() }), null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'mis-tareas-' + F.hoyIso() + '.json';
@@ -4001,6 +4136,7 @@
         const d = JSON.parse(lector.result);
         if (!Array.isArray(d.tareas) || !Array.isArray(d.pagos)) throw new Error('formato');
         if (Array.isArray(d.tarjetas)) S.guardarTarjetas(d.tarjetas);
+        if (Array.isArray(d.personasPago)) S.guardarPersonasPago(d.personasPago);
         S.reemplazarTodo(d)
           .then(() => toast('Copia restaurada: ' + d.tareas.length + ' tareas y ' + d.pagos.length + ' pagos'))
           .catch((e) => toast('No se pudo restaurar: ' + e.message));

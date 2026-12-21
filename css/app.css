@@ -956,3 +956,7 @@ details.plegable .fila-cat { background: var(--fondo); }
   .barra-pestanas { padding-left: 0; padding-right: 0; }
   .pestana { font-size: 10px; letter-spacing: -0.2px; }
 }
+
+/* Días de pago de otras personas (Ajustes) */
+a.fila-plan { display: block; text-decoration: none; color: inherit; }
+a.fila-plan .crece { font-weight: 600; }
