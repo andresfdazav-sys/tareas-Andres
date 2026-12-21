@@ -960,3 +960,10 @@ details.plegable .fila-cat { background: var(--fondo); }
 /* Días de pago de otras personas (Ajustes) */
 a.fila-plan { display: block; text-decoration: none; color: inherit; }
 a.fila-plan .crece { font-weight: 600; }
+
+/* Página de la persona: en qué fechas te paga cada crédito */
+.lista-fechas-credito { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.lista-fechas-credito li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px; border: 1px solid var(--borde, rgba(127,127,127,.25)); border-radius: 12px; background: var(--superficie); }
+.lista-fechas-credito .crece { min-width: 0; flex: 1 1 160px; display: flex; flex-direction: column; }
+.elegir-fechas { display: flex; flex-wrap: wrap; gap: 6px; }
+.elegir-fechas .btn.chico.elegido { cursor: default; gap: 4px; }
