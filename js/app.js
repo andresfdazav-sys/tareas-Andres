@@ -1208,11 +1208,64 @@
     l.filter((c) => !c.pagado).forEach((c) => {
       const e = ent.find((q) => q.cuota === c.cuota);
       if (!e || !e.fecha || e.fecha === c.fecha) return;
-      S.upsert('pago', Object.assign({}, c, { fecha: e.fecha, dia: F.aFecha(e.fecha).getDate() }));
+      S.upsert('pago', Object.assign({}, c, { fecha: e.fecha, dia: F.aFecha(e.fecha).getDate(), fechaPrevia: c.fecha, frecPrevia: c.planFrecuencia || '' }));
       n++;
     });
     l.filter((c) => c.planFrecuencia !== 'entidad').forEach((c) => S.upsert('pago', Object.assign({}, todos().find((x) => x.id === c.id) || c, { planFrecuencia: 'entidad' })));
     return n;
+  }
+  // Deshace el último cambio de fechas de un crédito (las cuotas sin marcar vuelven a la fecha que tenían).
+  function deshacerFechas(planId) {
+    const l = cuotasDe(planId).filter((c) => !c.pagado && c.fechaPrevia);
+    const frec = (l.find((c) => c.frecPrevia) || {}).frecPrevia;
+    l.forEach((c) => { const d = Object.assign({}, c, { fecha: c.fechaPrevia, dia: F.aFecha(c.fechaPrevia).getDate() }); delete d.fechaPrevia; delete d.frecPrevia; S.upsert('pago', d); });
+    if (frec) cuotasDe(planId).forEach((c) => S.upsert('pago', Object.assign({}, c, { planFrecuencia: frec })));
+    return l.length;
+  }
+  // Fecha escrita como 2027-01-08, 8/01/2027 o 8-1-2027.
+  function leerFechaTexto(t) {
+    // La primera fecha de la fila (la columna fecha va antes que pagadoEl y actualizado).
+    const iso = String(t).match(/\b(\d{4})-(\d{1,2})-(\d{1,2})/), dmy = String(t).match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b/);
+    if (iso && (!dmy || iso.index < dmy.index)) return iso[1] + '-' + iso[2].padStart(2, '0') + '-' + iso[3].padStart(2, '0');
+    return dmy ? dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0') : '';
+  }
+  // Recuperar fechas pegando filas de una copia (la Hoja de Google): cada fila con el id de la cuota y su fecha.
+  function filasRestaurar(nombre, texto) {
+    const mias = cobros().filter((c) => !c.pagado && clavePersona(c.contraparte) === clavePersona(nombre));
+    const out = [];
+    String(texto || '').split(/\r?\n/).forEach((linea) => {
+      const partes = linea.split(/\t|;|,(?=\S)/).map((x) => x.trim());
+      const c = mias.find((q) => partes.includes(q.id));
+      const sinId = partes.filter((x) => x !== (c && c.id)).join(' ');
+      const f = c ? leerFechaTexto(sinId) : '';
+      if (c && f && f !== c.fecha && !out.some((o) => o.c.id === c.id)) out.push({ c, fecha: f });
+    });
+    return out;
+  }
+  function vistaRestaurar(nombre) {
+    return '<div class="pagina form">' + cabForm('Recuperar fechas', '#/persona/' + encodeURIComponent(nombre)) +
+      '<form id="form-restaurar" class="formulario" novalidate>' +
+      '<p class="ayuda">Si tu Hoja de Google tiene una copia de antes del cambio: ábrela, ve a <strong>Archivo ▸ Historial de versiones</strong>, elige una versión de antes y, en la pestaña Pagos, copia las filas de los cobros a ' + h(nombre) + ' (desde la columna <strong>id</strong> hasta la columna <strong>fecha</strong>). Pégalas aquí.</p>' +
+      '<div class="campo-grupo"><label class="lbl" for="rs-txt">Filas copiadas</label><textarea id="rs-txt" name="texto" class="campo area" rows="8" placeholder="abc123-2	Cobro a ' + h(nombre) + ' · cuota 2 de 6	100000	8/01/2027"></textarea></div>' +
+      '<p class="calculo" id="rs-res" role="status">Pega las filas para ver qué cuotas cambian.</p>' +
+      '<p class="error-form" role="alert"></p>' +
+      '<div class="pie-form"><button type="submit" class="btn grande">Recuperar estas fechas</button></div>' +
+      '<input type="hidden" name="persona" value="' + h(nombre) + '"></form></div>';
+  }
+  function mostrarRestaurar() {
+    const f = document.getElementById('form-restaurar'), out = document.getElementById('rs-res');
+    if (!f || !out) return;
+    const l = filasRestaurar(f.elements.persona.value, f.elements.texto.value);
+    out.innerHTML = l.length ? l.length + (l.length === 1 ? ' cuota cambia' : ' cuotas cambian') + ':<br>' + l.slice(0, 12).map((o) => h(o.c.planNombre || 'Cuota') + ' · cuota ' + o.c.cuota + ': ' + h(F.corta(o.c.fecha)) + ' → <strong>' + h(F.corta(o.fecha)) + '</strong>').join('<br>') + (l.length > 12 ? '<br>…' : '')
+      : (f.elements.texto.value.trim() ? 'No encontré cuotas sin marcar de ' + h(f.elements.persona.value) + ' con otra fecha en lo que pegaste. Revisa que vaya la columna id.' : 'Pega las filas para ver qué cuotas cambian.');
+  }
+  function guardarRestaurar(f, fd, err) {
+    const nombre = String(fd.get('persona') || '');
+    const l = filasRestaurar(nombre, fd.get('texto'));
+    if (!l.length) { err.textContent = 'No hay fechas para recuperar en lo que pegaste.'; return; }
+    l.forEach((o) => S.upsert('pago', Object.assign({}, o.c, { fecha: o.fecha, dia: F.aFecha(o.fecha).getDate(), fechaPrevia: o.c.fecha })));
+    volverTras('#/persona/' + encodeURIComponent(nombre));
+    toast(l.length + (l.length === 1 ? ' fecha recuperada' : ' fechas recuperadas'));
   }
   function textoDiasPago(d) { return d.length === 1 ? 'cada mes, el ' + d[0] : 'cada quincena, el ' + d.slice(0, -1).join(', ') + ' y el ' + d[d.length - 1]; }
   // Cuotas que la persona te debe dar (sin marcar) que no caen en sus días de pago.
@@ -1225,7 +1278,7 @@
   function moverCuotasADiasPago(nombre, planId) {
     const dias = diasPagoDe(nombre);
     const l = cuotasFueraDePago(nombre, planId);
-    l.forEach((c) => { const f = diaPagoDesde(c.fecha, dias); S.upsert('pago', Object.assign({}, c, { fecha: f, dia: F.aFecha(f).getDate(), planFrecuencia: 'persona' })); });
+    l.forEach((c) => { const f = diaPagoDesde(c.fecha, dias); S.upsert('pago', Object.assign({}, c, { fecha: f, dia: F.aFecha(f).getDate(), planFrecuencia: 'persona', fechaPrevia: c.fecha, frecPrevia: c.planFrecuencia || '' })); });
     // Al editar esos préstamos, las fechas siguen saliendo de sus días de pago.
     const movidas = new Set(l.map((c) => c.id));
     new Set(l.map((c) => c.plan)).forEach((pl) => cuotasDe(pl).filter((c) => !movidas.has(c.id) && c.planFrecuencia !== 'persona')
@@ -1480,13 +1533,16 @@
         : '<button type="button" class="btn secundario chico" data-accion="' + accion + '" data-id="' + h(x.id) + '" data-valor="' + h(nombre) + '">' + h(txt) + '</button>';
       return '<li><span class="crece"><strong>' + h(conceptoCobro(x)) + '</strong><span class="meta">Próxima: ' + h(F.corta(pend.sort(porFecha('fecha'))[0].fecha)) + '</span></span>' +
         '<span class="elegir-fechas">' + boton('plan-a-dias', 'Sus días de pago', elegido === 'dias') +
-        (ent.length ? boton('plan-a-entidad', 'Fechas de ' + entNombre, elegido === 'ent') : '<a class="btn secundario chico" href="#/plan/' + encodeURIComponent(x.id) + '/editar">Otras fechas</a>') +
+        (ent.length ? boton('plan-a-entidad', 'Fechas de ' + entNombre, elegido === 'ent') : '') +
+        '<a class="btn secundario chico" href="#/plan/' + encodeURIComponent(x.id) + '/editar">Otras fechas</a>' +
+        (pend.some((c) => c.fechaPrevia) ? '<button type="button" class="btn-postergar" data-accion="deshacer-fechas" data-id="' + h(x.id) + '">Deshacer el último cambio</button>' : '') +
         '</span></li>';
     };
     return '<section class="bloque dias-pago"><div class="caja-cab sin-borde"><h2>¿Cuándo le pagan?</h2><a class="enlace" href="' + enlace + '">' + (dias ? 'Cambiar' : 'Anotar') + '</a></div>' +
       (dias ? '<p class="meta">A ' + h(nombre) + ' le pagan ' + h(textoDiasPago(dias)) + '. Elige abajo qué créditos te paga en esos días.</p>'
         : '<p class="meta">Anota si a ' + h(nombre) + ' le pagan cada quincena o cada mes, y qué días. Así sus cuotas quedan en sus días de pago y no en los tuyos.</p>') +
-      (creditos.length ? '<p class="lbl">¿En qué fechas te paga cada crédito?</p><ul class="lista-fechas-credito">' + creditos.map(filaCredito).join('') + '</ul>' : '') +
+      (creditos.length ? '<p class="lbl">¿En qué fechas te paga cada crédito?</p><ul class="lista-fechas-credito">' + creditos.map(filaCredito).join('') + '</ul>' +
+        '<p class="meta">"Otras fechas" abre el crédito para poner cada mes, cada quincena o las fechas que quieras. <a href="#/persona/' + encodeURIComponent(nombre) + '/restaurar">Recuperar fechas de una copia</a></p>' : '') +
       '</section>';
   }
   // En Ajustes: los días de pago de las personas que te deben, cada una con su enlace para anotarlos.
@@ -3677,6 +3733,7 @@
     if (a === 'creditos' && b === 'pegar') return { vista: 'form-creditos', seccion: 'deudas' };
     if (a === 'agregar') return { vista: 'agregar', seccion: 'pagos' };
     if (a === 'para-otros') return { vista: 'para-otros', seccion: 'pagos' };
+    if (a === 'persona' && partes[2] === 'restaurar') return { vista: 'form-restaurar', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'persona' && partes[2] === 'pago') return { vista: 'form-dias-pago', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'persona') return { vista: 'persona', nombre: decodeURIComponent(b || ''), seccion: 'pagos' };
     if (a === 'salir-deudas') return { vista: 'plan-deudas', seccion: 'deudas' };
@@ -3729,6 +3786,7 @@
       case 'form-creditos': html = vistaPegarCreditos(); break;
       case 'persona': html = vistaPersona(r.nombre); break;
       case 'form-dias-pago': html = vistaFormDiasPago(r.nombre); break;
+      case 'form-restaurar': html = vistaRestaurar(r.nombre); break;
       case 'graficas': html = vistaGraficas(); break;
       case 'plan-deudas': html = vistaPlanDeudas(); break;
       case 'tarjeta': html = vistaTarjeta(r.nombre); break;
@@ -3825,6 +3883,7 @@
         break;
       }
       case 'plan-a-dias': { const n = moverCuotasADiasPago(valor, id); toast(n ? n + (n === 1 ? ' cuota pasó' : ' cuotas pasaron') + ' a sus días de pago' : 'Ya está en sus días de pago'); break; }
+      case 'deshacer-fechas': { const n = deshacerFechas(id); toast(n ? n + (n === 1 ? ' cuota volvió' : ' cuotas volvieron') + ' a la fecha que tenía' + (n === 1 ? '' : 'n') : 'No hay nada que deshacer'); break; }
       case 'plan-a-entidad': { const n = cuotasAFechasEntidad(id); toast(n ? n + (n === 1 ? ' cuota volvió' : ' cuotas volvieron') + ' a las fechas de la entidad' : 'Ya está en las fechas de la entidad'); break; }
       case 'quitar-dias-pago':
         S.guardarPersonasPago(personasPagoCfg().filter((x) => clavePersona(x.nombre) !== clavePersona(valor)));
@@ -3903,6 +3962,7 @@
     if (t.id === 'pl-cuota') { if (F.leerMonto(t.value)) t.dataset.manual = '1'; else delete t.dataset.manual; }
     if (t.closest && t.closest('#form-plan')) { cuotaAutomatica(); mostrarCalculoIntereses(); mostrarDiferenciaCuotas(); }
     if (t.closest && t.closest('#form-lote')) mostrarLote();
+    if (t.id === 'rs-txt') mostrarRestaurar();
     if (t.closest && t.closest('#form-creditos')) mostrarCreditos();
     if (t.id === 'p-monto') {
       const n = F.leerMonto(t.value);
@@ -4052,6 +4112,8 @@
       volverTras('#/pagos');
     } else if (formId === 'form-plan') {
       guardarPlan(f, fd, err);
+    } else if (formId === 'form-restaurar') {
+      guardarRestaurar(f, fd, err);
     } else if (formId === 'form-dias-pago') {
       guardarDiasPago(f, fd, err);
     } else if (formId === 'form-tarjeta') {
